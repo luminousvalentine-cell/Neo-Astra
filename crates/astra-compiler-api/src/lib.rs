@@ -195,6 +195,43 @@ impl FormatResponse {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CanonicalRequest {
+    pub api_version: String,
+    pub source: SourceUnit,
+
+    #[serde(default)]
+    pub edition: Edition,
+
+    #[serde(default)]
+    pub target: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanonicalResponse {
+    pub api_version: String,
+    pub ok: bool,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl CanonicalResponse {
+    #[must_use]
+    pub fn from_diagnostics(diagnostics: Vec<Diagnostic>) -> Self {
+        Self {
+            api_version: API_VERSION.to_owned(),
+            ok: diagnostics.is_empty(),
+            diagnostics,
+        }
+    }
+}
+
+#[must_use]
+pub fn canonical(request: &CanonicalRequest) -> CanonicalResponse {
+    CanonicalResponse::from_diagnostics(check_canonical(&request.source.text, request.edition))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AstResponse {
     pub api_version: String,
     pub ok: bool,
@@ -1063,7 +1100,7 @@ pub fn process_json(input: &str) -> String {
             json!({
                 "apiVersion": API_VERSION,
                 "coreVersion": env!("CARGO_PKG_VERSION"),
-                "commands": ["initialize", "check", "check_project", "compile", "compile_project", "ast", "format", "explain", "migrate", "shutdown"],
+                "commands": ["initialize", "check", "check_project", "compile", "compile_project", "ast", "format", "canonical", "explain", "migrate", "shutdown"],
                 "features": ["resolver", "type-checker", "project-checker", "typed-ir", "project-compile-c"],
                 "targets": ["js", "ts", "native", "wasm-web", "wasm-wasi"],
             }),
@@ -1121,6 +1158,13 @@ pub fn process_json(input: &str) -> String {
             Ok(compile_request) => JsonRpcResponse::success(
                 request.id,
                 serde_json::to_value(ast_for_request(&compile_request)).unwrap_or(Value::Null),
+            ),
+            Err(message) => JsonRpcResponse::error(request.id, -32602, message),
+        },
+        "canonical" => match parse_canonical_request(request.params) {
+            Ok(canonical_request) => JsonRpcResponse::success(
+                request.id,
+                serde_json::to_value(canonical(&canonical_request)).unwrap_or(Value::Null),
             ),
             Err(message) => JsonRpcResponse::error(request.id, -32602, message),
         },
@@ -1197,6 +1241,21 @@ fn migrate_for_request(request: &MigrateRequest) -> MigrateResponse {
 fn parse_compile_request(params: Option<Value>) -> Result<CompileRequest, String> {
     let params = params.ok_or_else(|| "Missing params.".to_owned())?;
     let request: CompileRequest =
+        serde_json::from_value(params).map_err(|error| format!("Invalid params: {error}"))?;
+
+    if request.api_version != API_VERSION {
+        return Err(format!(
+            "Unsupported apiVersion '{}'; expected '{}'.",
+            request.api_version, API_VERSION
+        ));
+    }
+
+    Ok(request)
+}
+
+fn parse_canonical_request(params: Option<Value>) -> Result<CanonicalRequest, String> {
+    let params = params.ok_or_else(|| "Missing params.".to_owned())?;
+    let request: CanonicalRequest =
         serde_json::from_value(params).map_err(|error| format!("Invalid params: {error}"))?;
 
     if request.api_version != API_VERSION {
