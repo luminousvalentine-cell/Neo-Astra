@@ -2,10 +2,10 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
-use astra_capabilities::infer_module_mode_named;
+use astra_capabilities::{ModeInference, infer_module_mode_named};
 use astra_compiler_api::{
     API_VERSION, CompileRequest, CompilerApi, FrontendCompiler, IntegerPolicy, ProjectCheckRequest,
-    ProjectSourceUnit, SourceUnit,
+    ProjectSourceUnit, SourceUnit, StringModel,
 };
 use astra_core::ast::{Item, ItemKind};
 use astra_core::diagnostic::Diagnostic;
@@ -186,6 +186,62 @@ impl ProjectManifests {
             Some("arbitrary") => IntegerPolicy::Arbitrary,
             _ => IntegerPolicy::Wrapping,
         }
+    }
+
+    fn string_model(&self) -> StringModel {
+        match self
+            .build
+            .strings
+            .as_ref()
+            .and_then(|strings| strings.get("model"))
+            .and_then(|value| value.as_str())
+        {
+            Some("native") => StringModel::Native,
+            _ => StringModel::Utf8,
+        }
+    }
+
+    fn ffi_value(&self) -> serde_json::Value {
+        self.core
+            .ffi
+            .clone()
+            .unwrap_or_else(|| serde_json::json!({}))
+    }
+
+    fn validate_policies(&self) -> Result<(), ManifestError> {
+        if let Some(value) = self
+            .build
+            .math
+            .as_ref()
+            .and_then(|math| math.get("integers"))
+            && !matches!(
+                value.as_str(),
+                Some("wrapping" | "safe-checked" | "arbitrary")
+            )
+        {
+            return Err(ManifestError {
+                code: "NS9012",
+                message: format!(
+                    "Unknown integer policy '{}'. Use wrapping, safe-checked, or arbitrary.",
+                    value
+                ),
+                path: display_path(&self.root.join("build.json").to_string_lossy()),
+            });
+        }
+        if let Some(value) = self
+            .build
+            .strings
+            .as_ref()
+            .and_then(|strings| strings.get("model"))
+            && !matches!(value.as_str(), Some("utf8" | "native"))
+        {
+            return Err(ManifestError {
+                code: "NS9012",
+                message: format!("Unknown string model '{}'. Use utf8 or native.", value),
+                path: display_path(&self.root.join("build.json").to_string_lossy()),
+            });
+        }
+        Ok(())
     }
 
     fn edition(&self) -> Edition {
@@ -423,53 +479,56 @@ fn resolve_project_specifier(
 }
 
 fn print_help() {
-    println!("Neo Astra compiler");
-    println!();
-    println!("Usage:");
-    println!("  astra <command> [options]");
-    println!();
-    println!("Commands:");
-    println!("  check [dir] [--json]   Discover, validate, and check the project");
-    println!("  doctor [dir] [--json]  Resolve and print the toolchain ladder");
-    println!("  build [dir]            Build the configured target");
-    println!("  fmt [path] [--check]   Format .ns source and core.json/core.toml");
-    println!("  migrate [path]         Rewrite v0.1 source to canonical edition 0.2");
-    println!("                           (--check, --dry-run, --json, --change-edition)");
-    println!("  ast [path]             Print the parsed AST of a file or the project entry");
-    println!("  explain [path]         Explain mode/capability inference for a file or entry");
-    println!();
-    println!("Environment:");
-    println!("  ASTRA_CC               Override the C compiler (path or command)");
-    println!();
-    println!("Options:");
-    println!("  -h, --help             Show this help");
-    println!("  -v, --version          Show the CLI version");
-    println!();
-    println!("build options:");
-    println!("  --target <name>        Select a target from the manifest");
-    println!("  --emit <kind>          Artifact kind: executable, staticlib, or cdylib");
-    println!("  --compiler <path>      Use a specific astra-compiler binary");
-    println!("  --json                 Print a machine-readable build report");
-    println!("  --no-download          Do not fetch a missing pinned C toolchain");
-    println!();
-    println!("doctor options:");
-    println!("  --json                 Print a machine-readable diagnosis");
-    println!("  --no-download          Do not fetch a missing pinned C toolchain");
-    println!();
-    println!("fmt options:");
-    println!("  --check                Report formatting differences without writing");
-    println!("  --json                 Print a machine-readable report");
-    println!("  --compiler <path>      Use a specific astra-compiler binary");
-    println!();
-    println!("ast/explain options:");
-    println!("  --json                 Print the full compiler response");
-    println!("  --compiler <path>      Use a specific astra-compiler binary");
-    println!("  --mode <mode>          core, app, web, or system (default: inferred)");
-    println!("  --target <name>        Compiler target hint (default: js)");
-    println!();
-    println!("Exit codes:");
-    println!("  0  success");
-    println!("  1  invalid input, project error, or build/codegen failure");
+    const HELP: &str = "\
+Neo Astra compiler
+
+Usage:
+  astra <command> [options]
+
+Commands:
+  check [dir] [--json]   Discover, validate, and check the project
+  doctor [dir] [--json]  Resolve and print the toolchain ladder
+  build [dir]            Build the configured target
+  fmt [path] [--check]   Format .ns source and core.json/core.toml
+  migrate [path]         Rewrite v0.1 source to canonical edition 0.2
+                           (--check, --dry-run, --json, --change-edition)
+  ast [path]             Print the parsed AST of a file or the project entry
+  explain [path]         Explain mode/capability inference for a file or entry
+
+Environment:
+  ASTRA_CC               Override the C compiler (path or command)
+
+Options:
+  -h, --help             Show this help
+  -v, --version          Show the CLI version
+
+build options:
+  --target <name>        Select a target from the manifest
+  --emit <kind>          Artifact kind: executable, staticlib, or cdylib
+  --compiler <path>      Use a specific astra-compiler binary
+  --json                 Print a machine-readable build report
+  --no-download          Do not fetch a missing pinned C toolchain
+
+doctor options:
+  --json                 Print a machine-readable diagnosis
+  --no-download          Do not fetch a missing pinned C toolchain
+
+fmt options:
+  --check                Report formatting differences without writing
+  --json                 Print a machine-readable report
+  --compiler <path>      Use a specific astra-compiler binary
+
+ast/explain options:
+  --json                 Print the full compiler response
+  --compiler <path>      Use a specific astra-compiler binary
+  --mode <mode>          core, app, web, or system (default: inferred)
+  --target <name>        Compiler target hint (default: js)
+
+Exit codes:
+  0  success
+  1  invalid input, project error, or build/codegen failure
+";
+    print!("{}", HELP);
 }
 
 fn read_file(path: &str) -> Result<String, ExitCode> {
@@ -565,7 +624,7 @@ fn load_project(dir: &str) -> Result<ProjectManifests, ManifestError> {
 
     let (build, build_present) = load_build_manifest(dir)?;
 
-    Ok(ProjectManifests {
+    let project = ProjectManifests {
         root: std::path::PathBuf::from(dir),
         core_path,
         core_name: core_name.clone(),
@@ -577,7 +636,9 @@ fn load_project(dir: &str) -> Result<ProjectManifests, ManifestError> {
         core,
         build,
         build_present,
-    })
+    };
+    project.validate_policies()?;
+    Ok(project)
 }
 
 fn edition_for_path(path: &str) -> Result<Edition, ManifestError> {
@@ -1023,6 +1084,8 @@ fn project_check(project: &ProjectManifests, json: bool, mode: Option<Mode>) -> 
             edition: project.edition(),
             mode: selected_mode,
             integer_policy: project.integer_policy(),
+            strings_model: project.string_model(),
+            ffi: project.ffi_value(),
         };
         Some(astra_compiler_api::check_project(&request))
     };
@@ -1257,7 +1320,14 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
     }
 }
 
-fn cmd_check(args: &[String]) -> ExitCode {
+struct ProjectArgs {
+    file: String,
+    json: bool,
+    mode: Option<Mode>,
+    target: String,
+}
+
+fn parse_project_args(args: &[String]) -> Result<ProjectArgs, ExitCode> {
     let mut file: Option<String> = None;
     let mut json = false;
     let mut mode: Option<Mode> = None;
@@ -1272,29 +1342,29 @@ fn cmd_check(args: &[String]) -> ExitCode {
             "--mode" => {
                 if i + 1 >= args.len() {
                     eprintln!("astra-native: --mode requires a value");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
                 match parse_mode(&args[i + 1]) {
                     Ok(m) => mode = Some(m),
-                    Err(code) => return code,
+                    Err(code) => return Err(code),
                 }
                 i += 2;
             }
             "--target" => {
                 if i + 1 >= args.len() {
                     eprintln!("astra-native: --target requires a value");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
                 match parse_target(&args[i + 1]) {
                     Ok(t) => target = t,
-                    Err(code) => return code,
+                    Err(code) => return Err(code),
                 }
                 i += 2;
             }
             "--compiler" => {
                 if i + 1 >= args.len() {
                     eprintln!("astra-native: --compiler requires a value");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
                 i += 2;
             }
@@ -1302,10 +1372,27 @@ fn cmd_check(args: &[String]) -> ExitCode {
                 file = Some(other.to_owned());
                 i += 1;
             }
-            other => return fail_unknown(other),
+            other => return Err(fail_unknown(other)),
         }
     }
-    let file = file.unwrap_or_else(|| ".".to_owned());
+    Ok(ProjectArgs {
+        file: file.unwrap_or_else(|| ".".to_owned()),
+        json,
+        mode,
+        target,
+    })
+}
+
+fn cmd_check(args: &[String]) -> ExitCode {
+    let ProjectArgs {
+        file,
+        json,
+        mode,
+        target,
+    } = match parse_project_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     let path = std::path::Path::new(&file);
     if path.is_dir() {
         return cmd_check_dir(&file, json, mode, &target);
@@ -1329,6 +1416,8 @@ fn cmd_check(args: &[String]) -> ExitCode {
         edition,
         mode,
         integer_policy: Default::default(),
+        strings_model: Default::default(),
+        ffi: Default::default(),
     };
     let compiler = FrontendCompiler;
     let mut response = compiler.check(&request);
@@ -1558,18 +1647,67 @@ fn format_one(path: &str, text: &str, edition: Edition) -> (Option<String>, Vec<
     }
 }
 
+fn load_project_entry(dir: &str, json: bool) -> Result<(String, String, Edition), ExitCode> {
+    let entry = resolve_project_entry(dir).map_err(|error| emit_manifest_error(&error, json))?;
+    let text = read_file(&entry)?;
+    let edition = edition_for_path(&entry).map_err(|error| emit_manifest_error(&error, json))?;
+    Ok((entry, text, edition))
+}
+
+fn emit_explain_success(inference: &ModeInference, json: bool) -> ExitCode {
+    if json {
+        let inference_value = serde_json::to_value(inference).unwrap_or_default();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&NativeExplainResponse {
+                api_version: API_VERSION.to_owned(),
+                ok: true,
+                inference: Some(inference_value),
+                explanation: Some(inference.explain()),
+                diagnostics: Vec::new(),
+            })
+            .unwrap_or_default()
+        );
+    } else {
+        println!("{}", inference.explain());
+    }
+    if inference.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn emit_explain_failure(
+    diagnostics: &[Diagnostic],
+    display: &str,
+    text: &str,
+    json: bool,
+) -> ExitCode {
+    print_core_diagnostics(diagnostics, display, text);
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&NativeExplainResponse {
+                api_version: API_VERSION.to_owned(),
+                ok: false,
+                inference: None,
+                explanation: None,
+                diagnostics: diagnostics
+                    .iter()
+                    .map(|diagnostic| serde_json::json!(diagnostic.to_string()))
+                    .collect(),
+            })
+            .unwrap_or_default()
+        );
+    }
+    ExitCode::FAILURE
+}
+
 fn cmd_ast_dir(dir: &str, json: bool) -> ExitCode {
-    let entry = match resolve_project_entry(dir) {
-        Ok(entry) => entry,
-        Err(error) => return emit_manifest_error(&error, json),
-    };
-    let text = match read_file(&entry) {
-        Ok(text) => text,
+    let (entry, text, edition) = match load_project_entry(dir, json) {
+        Ok(parts) => parts,
         Err(code) => return code,
-    };
-    let edition = match edition_for_path(&entry) {
-        Ok(edition) => edition,
-        Err(error) => return emit_manifest_error(&error, json),
     };
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
@@ -1602,55 +1740,10 @@ fn cmd_ast_dir(dir: &str, json: bool) -> ExitCode {
 }
 
 fn cmd_ast(args: &[String]) -> ExitCode {
-    let mut file: Option<String> = None;
-    let mut json = false;
-    let mut mode: Option<Mode> = None;
-    let mut target = "js".to_owned();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--json" => {
-                json = true;
-                i += 1;
-            }
-            "--mode" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --mode requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_mode(&args[i + 1]) {
-                    Ok(m) => mode = Some(m),
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--target" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --target requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_target(&args[i + 1]) {
-                    Ok(t) => target = t,
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--compiler" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --compiler requires a value");
-                    return ExitCode::FAILURE;
-                }
-                i += 2;
-            }
-            other if !other.starts_with('-') && file.is_none() => {
-                file = Some(other.to_owned());
-                i += 1;
-            }
-            other => return fail_unknown(other),
-        }
-    }
-    let _ = (&mode, &target);
-    let file = file.unwrap_or_else(|| ".".to_owned());
+    let ProjectArgs { file, json, .. } = match parse_project_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     let path = std::path::Path::new(&file);
     if path.is_dir() {
         return cmd_ast_dir(&file, json);
@@ -1709,63 +1802,16 @@ fn cmd_ast(args: &[String]) -> ExitCode {
 }
 
 fn cmd_explain_dir(dir: &str, json: bool, _mode: Option<Mode>, _target: &str) -> ExitCode {
-    let entry = match resolve_project_entry(dir) {
-        Ok(entry) => entry,
-        Err(error) => return emit_manifest_error(&error, json),
-    };
-    let text = match read_file(&entry) {
-        Ok(text) => text,
+    let (entry, text, edition) = match load_project_entry(dir, json) {
+        Ok(parts) => parts,
         Err(code) => return code,
-    };
-    let edition = match edition_for_path(&entry) {
-        Ok(edition) => edition,
-        Err(error) => return emit_manifest_error(&error, json),
     };
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
             let inference = infer_module_mode_named(&module, display_path(&entry));
-            if json {
-                let inference_value = serde_json::to_value(&inference).unwrap_or_default();
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: true,
-                        inference: Some(inference_value),
-                        explanation: Some(inference.explain()),
-                        diagnostics: Vec::new(),
-                    })
-                    .unwrap_or_default()
-                );
-            } else {
-                println!("{}", inference.explain());
-            }
-            if inference.is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            emit_explain_success(&inference, json)
         }
-        Err(diagnostics) => {
-            print_core_diagnostics(&diagnostics, &display_path(&entry), &text);
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: false,
-                        inference: None,
-                        explanation: None,
-                        diagnostics: diagnostics
-                            .iter()
-                            .map(|diagnostic| serde_json::json!(diagnostic.to_string()))
-                            .collect(),
-                    })
-                    .unwrap_or_default()
-                );
-            }
-            ExitCode::FAILURE
-        }
+        Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&entry), &text, json),
     }
 }
 fn is_error_code(value: &str) -> bool {
@@ -1780,55 +1826,15 @@ fn is_error_code(value: &str) -> bool {
 }
 
 fn cmd_explain(args: &[String]) -> ExitCode {
-    let mut file: Option<String> = None;
-    let mut json = false;
-    let mut mode: Option<Mode> = None;
-    let mut target = "js".to_owned();
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--json" => {
-                json = true;
-                i += 1;
-            }
-            "--mode" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --mode requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_mode(&args[i + 1]) {
-                    Ok(m) => mode = Some(m),
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--target" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --target requires a value");
-                    return ExitCode::FAILURE;
-                }
-                match parse_target(&args[i + 1]) {
-                    Ok(t) => target = t,
-                    Err(code) => return code,
-                }
-                i += 2;
-            }
-            "--compiler" => {
-                if i + 1 >= args.len() {
-                    eprintln!("astra-native: --compiler requires a value");
-                    return ExitCode::FAILURE;
-                }
-                i += 2;
-            }
-            other if !other.starts_with('-') && file.is_none() => {
-                file = Some(other.to_owned());
-                i += 1;
-            }
-            other => return fail_unknown(other),
-        }
-    }
-    let _ = (&mode, &target);
-    let file = file.unwrap_or_else(|| ".".to_owned());
+    let ProjectArgs {
+        file,
+        json,
+        mode,
+        target,
+    } = match parse_project_args(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     if is_error_code(&file) {
         eprintln!(
             "error: explanations are not bundled in this build; see spec-v0.1.md §14 or spec-v0.2.md §6"
@@ -1851,47 +1857,8 @@ fn cmd_explain(args: &[String]) -> ExitCode {
     match parse_with_options(&text, ParseOptions { edition }) {
         Ok(module) => {
             let inference = infer_module_mode_named(&module, display_path(&file));
-            let inference_value = serde_json::to_value(&inference).unwrap_or_default();
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: true,
-                        inference: Some(inference_value),
-                        explanation: Some(inference.explain()),
-                        diagnostics: Vec::new(),
-                    })
-                    .unwrap_or_default()
-                );
-            } else {
-                println!("{}", inference.explain());
-            }
-            if inference.is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            emit_explain_success(&inference, json)
         }
-        Err(diagnostics) => {
-            print_core_diagnostics(&diagnostics, &display_path(&file), &text);
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&NativeExplainResponse {
-                        api_version: API_VERSION.to_owned(),
-                        ok: false,
-                        inference: None,
-                        explanation: None,
-                        diagnostics: diagnostics
-                            .iter()
-                            .map(|d| serde_json::json!(d.to_string()))
-                            .collect(),
-                    })
-                    .unwrap_or_default()
-                );
-            }
-            ExitCode::FAILURE
-        }
+        Err(diagnostics) => emit_explain_failure(&diagnostics, &display_path(&file), &text, json),
     }
 }

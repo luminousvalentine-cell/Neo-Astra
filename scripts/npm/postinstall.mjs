@@ -75,6 +75,10 @@ function copyToolchain(source) {
     join(sourceBin, `nopm${executable}`),
     join(bin, "nopm.exe"),
   );
+  copyRequired(
+    join(sourceBin, `astra-lsp${executable}`),
+    join(bin, `astra-lsp${executable}`),
+  );
 
   if (process.platform !== "win32") {
     for (const file of [
@@ -82,6 +86,7 @@ function copyToolchain(source) {
       "nopm.exe",
       "astra-compiler",
       "nova.exe",
+      `astra-lsp${executable}`,
     ]) {
       chmodSync(join(bin, file), 0o755);
     }

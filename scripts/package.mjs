@@ -165,6 +165,7 @@ if (!skipBuild) {
   ]);
   run("cargo", ["build", "--release", "-p", "astra-nova", "--bin", "nova"]);
   run("cargo", ["build", "--release", "-p", "astra-nopm", "--bin", "nopm"]);
+  run("cargo", ["build", "--release", "-p", "astra-lsp", "--bin", "astra-lsp"]);
 }
 
 rmSync(outRoot, { recursive: true, force: true });
@@ -194,6 +195,10 @@ copyFileSync(
 copyFileSync(
   join(root, "target", "release", `nova${executable}`),
   join(binDir, `nova${executable}`),
+);
+copyFileSync(
+  join(root, "target", "release", `astra-lsp${executable}`),
+  join(binDir, `astra-lsp${executable}`),
 );
 
 const bridgeRoot = join(outRoot, "lib", "cli");

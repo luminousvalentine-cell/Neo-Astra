@@ -81,6 +81,51 @@ fn reject(code: &'static str, message: impl Into<String>) -> Reject {
     }
 }
 
+fn foreign_prototypes(tcx: &mut TyCtxt, module: &CModule) -> String {
+    let mut out = String::new();
+    let has_foreign = module
+        .ast
+        .items
+        .iter()
+        .any(|item| matches!(&item.kind, ast::ItemKind::ForeignModule(_)));
+    if has_foreign {
+        out.push_str("#include <stdint.h>\n");
+    }
+    for item in &module.ast.items {
+        let ast::ItemKind::ForeignModule(foreign) = &item.kind else {
+            continue;
+        };
+        for function in &foreign.functions {
+            if !function.error_set.is_empty() {
+                out.clear();
+                tcx.rejects.push(reject(
+                    "NS8001",
+                    "fallible foreign functions are not supported by the C backend; use an infallible C ABI binding or the JS/TS ESM mapping",
+                ));
+                return out;
+            }
+            let mut parameter_types = Vec::new();
+            for parameter in &function.parameters {
+                let ty = tcx.c_type(&to_type(&parameter.ty));
+                parameter_types.push(format!("{ty} v_{}", sanitize(&parameter.name)));
+            }
+            let parameters = parameter_types.join(", ");
+            let return_type = if let Some(ty) = &function.return_type {
+                tcx.c_type(&to_type(ty))
+            } else {
+                tcx.c_type(&Type::Unit)
+            };
+            let _ = writeln!(
+                out,
+                "extern {return_type} astra_ffi_{}_{}({parameters});",
+                sanitize(&foreign.name),
+                sanitize(&function.name)
+            );
+        }
+    }
+    out
+}
+
 pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
     if module
         .ast
@@ -116,40 +161,27 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
         return Err(BackendError::new(r.code, &r.message));
     }
 
+    let ffi_prototypes = foreign_prototypes(&mut tcx, module);
+    if tcx.rejected() {
+        let r = tcx.rejects.into_iter().next().expect("non-empty");
+        return Err(BackendError::new(r.code, &r.message));
+    }
     let ann = Annotations::new(&module.annotations);
-    let mut e = Emitter {
+    let mut e = Emitter::new(
         module,
-        tcx: &mut tcx,
+        &mut tcx,
         ann,
-        policy: module.integer_policy,
-        scripts: scripts.clone(),
-        linked: false,
-        prefix: String::new(),
-        imports: HashMap::new(),
-        namespaces: HashMap::new(),
-        default_imports: HashSet::new(),
-        dep_headers: Vec::new(),
-        emit_main_entry: true,
-        library: false,
-        pin_returns: false,
-        out: String::new(),
-        pre: String::new(),
-        fresh: 0,
-        cur_ret: Type::Unit,
-        cur_err: None,
-        expected: None,
-        instantiations: BTreeMap::new(),
-        pending_instantiations: VecDeque::new(),
-        emitted_instantiations: HashSet::new(),
-        defers: Vec::new(),
-        roots: None,
-        hoist: true,
-        scope_tasks: Vec::new(),
-        pending_pattern_locals: Vec::new(),
-        pending_pattern_slots: Vec::new(),
-        task_defs: String::new(),
-        task_protos: Vec::new(),
-    };
+        module.integer_policy,
+        scripts.clone(),
+        false,
+        String::new(),
+        HashMap::new(),
+        HashMap::new(),
+        HashSet::new(),
+        Vec::new(),
+        true,
+        false,
+    );
     e.emit_program();
 
     if e.tcx.rejected() {
@@ -158,7 +190,7 @@ pub fn emit(module: &CModule) -> Result<GeneratedC, BackendError> {
     }
     let script_sources = e.emit_scripts();
     Ok(GeneratedC {
-        source: e.out,
+        source: format!("{ffi_prototypes}{}", e.out),
         header: None,
         host_shim: crate::runtime::host_shim(),
         script_sources,
@@ -224,48 +256,34 @@ pub fn emit_project(
             .filter_map(|k| header_map.get(k).cloned())
             .collect();
 
+        let ffi_prototypes = foreign_prototypes(&mut tcx, &entry.module);
+        if tcx.rejected() {
+            let r = tcx.rejects.into_iter().next().expect("non-empty");
+            return Err(BackendError::new(r.code, &r.message));
+        }
         let ann = Annotations::new(&entry.module.annotations);
-        let mut e = Emitter {
-            module: &entry.module,
-            tcx: &mut tcx,
+        let mut e = Emitter::new(
+            &entry.module,
+            &mut tcx,
             ann,
-            policy: entry.module.integer_policy,
-            scripts: scripts.clone(),
-            linked: true,
-            prefix: format!("{stem}_"),
+            entry.module.integer_policy,
+            scripts.clone(),
+            true,
+            format!("{stem}_"),
             imports,
             namespaces,
             default_imports,
-            dep_headers: dep_headers.clone(),
-
-            emit_main_entry: emit_main && last_key.as_deref() == Some(entry.key.as_str()),
-            library: !emit_main,
-            pin_returns: false,
-            out: String::new(),
-            pre: String::new(),
-            fresh: 0,
-            cur_ret: Type::Unit,
-            cur_err: None,
-            expected: None,
-            instantiations: BTreeMap::new(),
-            pending_instantiations: VecDeque::new(),
-            emitted_instantiations: HashSet::new(),
-            defers: Vec::new(),
-            roots: None,
-            hoist: true,
-            scope_tasks: Vec::new(),
-            pending_pattern_locals: Vec::new(),
-            pending_pattern_slots: Vec::new(),
-            task_defs: String::new(),
-            task_protos: Vec::new(),
-        };
+            dep_headers.clone(),
+            emit_main && last_key.as_deref() == Some(entry.key.as_str()),
+            !emit_main,
+        );
         e.emit_program_linked(&dep_headers);
         if e.tcx.rejected() {
             let r = e.tcx.rejects.clone().into_iter().next().expect("non-empty");
             return Err(BackendError::new(r.code, &r.message));
         }
         let script_sources = e.emit_scripts();
-        let source = e.out.clone();
+        let source = format!("{ffi_prototypes}{}", e.out);
         let header = e.emit_header();
 
         results.push(GeneratedC {
@@ -541,6 +559,8 @@ struct Emitter<'a> {
     cur_ret: Type,
     cur_err: Option<Type>,
 
+    in_spawn_body: bool,
+
     expected: Option<Type>,
 
     instantiations: BTreeMap<String, Instantiation>,
@@ -748,6 +768,42 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn emit_typedefs_prototypes_and_code(&mut self, fns: &[ast::FunctionDecl], code: &str) {
+        if !self.tcx.typedefs.is_empty() {
+            for decl in &self.tcx.typedefs.clone() {
+                self.out.push_str(decl);
+                self.out.push('\n');
+            }
+            self.out.push('\n');
+        }
+        if !self.tcx.shapes.is_empty() {
+            for shape in &self.tcx.shapes.clone() {
+                self.out.push_str(shape);
+                self.out.push('\n');
+            }
+            self.out.push('\n');
+        }
+        for f in fns {
+            self.emit_fn_proto(f);
+        }
+        self.emit_instantiation_protos();
+        for proto in self.task_protos.clone() {
+            self.out.push_str(&proto);
+            self.out.push('\n');
+        }
+        self.out.push('\n');
+        if !self.scripts.is_empty() {
+            for s in &self.scripts.clone() {
+                for exp in &s.exports {
+                    let (ret_c, params_c) = self.script_export_signature(exp);
+                    let _ = writeln!(self.out, "{ret_c} {}({params_c});", sanitize(&exp.name));
+                }
+            }
+            self.out.push('\n');
+        }
+        self.out.push_str(code);
+    }
+
     fn emit_program(&mut self) {
         self.register_exported_instantiations();
 
@@ -774,40 +830,8 @@ impl<'a> Emitter<'a> {
         self.out.push_str(RUNTIME_HEADER);
         self.out.push('\n');
         self.out.push('\n');
-        if !self.tcx.typedefs.is_empty() {
-            for decl in &self.tcx.typedefs.clone() {
-                self.out.push_str(decl);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
-        if !self.tcx.shapes.is_empty() {
-            for shape in &self.tcx.shapes.clone() {
-                self.out.push_str(shape);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
 
-        for f in &fns {
-            self.emit_fn_proto(f);
-        }
-        self.emit_instantiation_protos();
-        for proto in self.task_protos.clone() {
-            self.out.push_str(&proto);
-            self.out.push('\n');
-        }
-        self.out.push('\n');
-        if !self.scripts.is_empty() {
-            for s in &self.scripts.clone() {
-                for exp in &s.exports {
-                    let (ret_c, params_c) = self.script_export_signature(exp);
-                    let _ = writeln!(self.out, "{ret_c} {}({params_c});", sanitize(&exp.name));
-                }
-            }
-            self.out.push('\n');
-        }
-        self.out.push_str(&code);
+        self.emit_typedefs_prototypes_and_code(&fns, &code);
     }
 
     fn emit_program_linked(&mut self, dep_headers: &[String]) {
@@ -845,40 +869,8 @@ impl<'a> Emitter<'a> {
         if !dep_headers.is_empty() {
             self.out.push('\n');
         }
-        if !self.tcx.typedefs.is_empty() {
-            for decl in &self.tcx.typedefs.clone() {
-                self.out.push_str(decl);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
-        if !self.tcx.shapes.is_empty() {
-            for shape in &self.tcx.shapes.clone() {
-                self.out.push_str(shape);
-                self.out.push('\n');
-            }
-            self.out.push('\n');
-        }
 
-        for f in &fns {
-            self.emit_fn_proto(f);
-        }
-        self.emit_instantiation_protos();
-        for proto in self.task_protos.clone() {
-            self.out.push_str(&proto);
-            self.out.push('\n');
-        }
-        self.out.push('\n');
-        if !self.scripts.is_empty() {
-            for s in &self.scripts.clone() {
-                for exp in &s.exports {
-                    let (ret_c, params_c) = self.script_export_signature(exp);
-                    let _ = writeln!(self.out, "{ret_c} {}({params_c});", sanitize(&exp.name));
-                }
-            }
-            self.out.push('\n');
-        }
-        self.out.push_str(&code);
+        self.emit_typedefs_prototypes_and_code(&fns, &code);
     }
 
     fn emit_header(&mut self) -> String {
@@ -1788,11 +1780,11 @@ impl<'a> Emitter<'a> {
             if self.pin_returns {
                 let ret_ty = self.cur_ret.clone();
                 let ret_c = self.tcx.c_type(&ret_ty);
-                let tmp = self.freshid("ret");
-                let _ = writeln!(self.out, "    {ret_c} {tmp} = {v};");
-                self.emit_pin_roots(&tmp, &ret_ty);
+                let pinned = self.freshid("ret");
+                let _ = writeln!(self.out, "    {ret_c} {pinned} = {v};");
+                self.emit_pin_roots(&pinned, &ret_ty);
                 self.emit_frame_exit();
-                let _ = writeln!(self.out, "    return {tmp};");
+                let _ = writeln!(self.out, "    return {pinned};");
             } else {
                 self.emit_frame_exit();
                 let _ = writeln!(self.out, "    return {v};");
@@ -2713,6 +2705,67 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        module: &'a CModule,
+        tcx: &'a mut TyCtxt,
+        ann: Annotations,
+        policy: IntegerPolicy,
+        scripts: Vec<ast::ScriptBlock>,
+        linked: bool,
+        prefix: String,
+        imports: HashMap<String, (String, String)>,
+        namespaces: HashMap<String, String>,
+        default_imports: HashSet<String>,
+        dep_headers: Vec<String>,
+        emit_main_entry: bool,
+        library: bool,
+    ) -> Self {
+        Self {
+            module,
+            tcx,
+            ann,
+            policy,
+            scripts,
+            linked,
+            prefix,
+            imports,
+            namespaces,
+            default_imports,
+            dep_headers,
+            emit_main_entry,
+            library,
+            pin_returns: false,
+            out: String::new(),
+            pre: String::new(),
+            fresh: 0,
+            cur_ret: Type::Unit,
+            cur_err: None,
+            in_spawn_body: false,
+            expected: None,
+            instantiations: BTreeMap::new(),
+            pending_instantiations: VecDeque::new(),
+            emitted_instantiations: HashSet::new(),
+            defers: Vec::new(),
+            roots: None,
+            hoist: true,
+            scope_tasks: Vec::new(),
+            pending_pattern_locals: Vec::new(),
+            pending_pattern_slots: Vec::new(),
+            task_defs: String::new(),
+            task_protos: Vec::new(),
+        }
+    }
+
+    fn is_foreign_module(&self, name: &str) -> bool {
+        self.module.ast.items.iter().any(|item| {
+            matches!(
+                &item.kind,
+                ast::ItemKind::ForeignModule(module) if module.name == name
+            )
+        })
+    }
+
     fn call_c(&mut self, callee: &Expr, args: &[Expr], e: &Expr) -> String {
         let callee = match &callee.kind {
             ExprKind::TypeArguments { target, .. } => target.as_ref(),
@@ -2774,6 +2827,15 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Member { target, member } => {
                 if let ExprKind::Identifier(owner) = &target.kind {
+                    if self.is_foreign_module(owner) {
+                        let arg_c = self.args_c(args);
+                        return format!(
+                            "astra_ffi_{}_{}({})",
+                            sanitize(owner),
+                            sanitize(member),
+                            arg_c
+                        );
+                    }
                     match (owner.as_str(), member.as_str()) {
                         ("Option", "Some") => return self.some_c(args, e),
                         ("Result", "Ok") => return self.ok_c(args, e),
@@ -3337,13 +3399,13 @@ impl<'a> Emitter<'a> {
             (Some(Type::Result(ok, err)), "error") => {
                 let r = self.expr(receiver);
                 let res_c = self.tcx.c_type(&Type::Result(ok.clone(), err.clone()));
-                let tmp = self.fresh_id("reserr");
-                let _ = writeln!(self.pre, "    {res_c} {tmp} = {r};");
+                let payload = self.fresh_id("reserr");
+                let _ = writeln!(self.pre, "    {res_c} {payload} = {r};");
                 let _ = writeln!(
                     self.pre,
-                    "    if ({tmp}.ok) astra_panic(\"called error() on Ok\");"
+                    "    if ({payload}.ok) astra_panic(\"called error() on Ok\");"
                 );
-                format!("{tmp}.error")
+                format!("{payload}.error")
             }
             (Some(Type::Str), "slice") => {
                 let r = self.expr(receiver);
@@ -3915,6 +3977,7 @@ impl<'a> Emitter<'a> {
         let saved_roots = self.roots.take();
         let saved_ret = std::mem::replace(&mut self.cur_ret, inner.clone());
         let saved_err = self.cur_err.take();
+        let saved_in_spawn = std::mem::replace(&mut self.in_spawn_body, true);
         let saved_pin = std::mem::replace(&mut self.pin_returns, false);
         let saved_defers = std::mem::take(&mut self.defers);
         let saved_tasks = std::mem::take(&mut self.scope_tasks);
@@ -3963,6 +4026,7 @@ impl<'a> Emitter<'a> {
         self.roots = saved_roots;
         self.cur_ret = saved_ret;
         self.cur_err = saved_err;
+        self.in_spawn_body = saved_in_spawn;
         self.pin_returns = saved_pin;
         self.defers = saved_defers;
         self.scope_tasks = saved_tasks;
@@ -4780,6 +4844,14 @@ impl<'a> Emitter<'a> {
     }
 
     fn propagate_c(&mut self, inner: &Expr) -> String {
+        if self.in_spawn_body {
+            self.tcx.rejects.push(reject(
+                "NS8001",
+                "postfix error propagation inside a spawn body is not supported by the C backend; handle the result with match",
+            ));
+            return "(NS_Unit){0}".to_owned();
+        }
+
         let result_ty = self.materialized_result_type(inner);
         let inner_c = self.expr(inner);
 

@@ -602,6 +602,7 @@ export interface ModuleIr {
   readonly annotations: readonly TypeAnnotationIr[];
   readonly manualMemoryScopes: readonly Span[];
   readonly integerPolicy: "wrapping" | "safe-checked" | "arbitrary";
+  readonly ffi?: Readonly<Record<string, unknown>>;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

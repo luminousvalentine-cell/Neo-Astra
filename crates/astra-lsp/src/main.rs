@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use astra_core::diagnostic::{Diagnostic, Severity};
-use astra_core::formatter::format_source;
+use astra_core::edition::Edition;
+use astra_core::formatter::{FormatOptions, format_source_with_options};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -72,6 +73,7 @@ struct LspDiagnostic {
 struct Server {
     buffers: HashMap<String, String>,
     root: Option<PathBuf>,
+    edition: Edition,
     project: Option<ProjectSnapshot>,
     shutdown: bool,
 }
@@ -81,6 +83,7 @@ impl Server {
         Self {
             buffers: HashMap::new(),
             root: None,
+            edition: Edition::V0_1,
             project: None,
             shutdown: false,
         }
@@ -89,13 +92,13 @@ impl Server {
     fn refresh_project(&mut self, uri: &str) {
         let Some(root) = self.root.clone() else {
             if let Some(text) = self.buffers.get(uri) {
-                let snapshot = ProjectSnapshot::single(uri, text);
+                let snapshot = ProjectSnapshot::single_with_edition(uri, text, self.edition);
                 publish_project_diagnostics(&snapshot);
                 self.project = Some(snapshot);
             }
             return;
         };
-        let snapshot = ProjectSnapshot::load(&root, &self.buffers);
+        let snapshot = ProjectSnapshot::load_with_edition(&root, &self.buffers, self.edition);
         publish_project_diagnostics(&snapshot);
         self.project = Some(snapshot);
     }
@@ -125,6 +128,10 @@ fn main() {
             "initialize" => {
                 if let Some(params) = &msg.params {
                     server.root = workspace_root(params);
+                    server.edition = server
+                        .root
+                        .as_deref()
+                        .map_or(Edition::V0_1, edition_for_root);
                 }
                 let result = json!({
                     "capabilities": {
@@ -434,7 +441,12 @@ fn main() {
                         .to_owned();
 
                     let edits = if let Some(text) = server.buffers.get(&uri) {
-                        match format_source(text) {
+                        match format_source_with_options(
+                            text,
+                            FormatOptions {
+                                edition: server.edition,
+                            },
+                        ) {
                             Ok(formatted) => {
                                 if formatted != *text {
                                     let end = offset_to_position(text, text.len());
@@ -455,10 +467,7 @@ fn main() {
                                     Vec::new()
                                 }
                             }
-                            Err(diags) => {
-                                publish_diagnostics_for_text(&uri, text, &diags);
-                                Vec::new()
-                            }
+                            Err(_) => Vec::new(),
                         }
                     } else {
                         Vec::new()
@@ -502,6 +511,41 @@ fn workspace_root(params: &Value) -> Option<PathBuf> {
         .and_then(Value::as_str)
         .and_then(uri_to_path)
         .map(root_directory)
+}
+
+fn edition_for_root(root: &Path) -> Edition {
+    let json_path = root.join("core.json");
+    if let Ok(text) = std::fs::read_to_string(&json_path)
+        && let Ok(value) = serde_json::from_str::<Value>(&text)
+        && let Some(edition) = value
+            .get("package")
+            .and_then(|package| package.get("edition"))
+            .and_then(Value::as_str)
+    {
+        return parse_edition(edition);
+    }
+
+    let toml_path = root.join("core.toml");
+    if let Ok(text) = std::fs::read_to_string(&toml_path) {
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("edition")
+                && let Some(value) = rest.trim_start().strip_prefix('=')
+            {
+                let value = value.trim().trim_matches(['"', '\'']);
+                return parse_edition(value);
+            }
+        }
+    }
+    Edition::V0_1
+}
+
+fn parse_edition(value: &str) -> Edition {
+    if value.trim() == "0.2" {
+        Edition::V0_2
+    } else {
+        Edition::V0_1
+    }
 }
 
 fn root_directory(path: PathBuf) -> PathBuf {
@@ -603,21 +647,6 @@ fn write_message(value: &Value) {
     let mut stdout = io::stdout().lock();
     let _ = write!(stdout, "Content-Length: {}\r\n\r\n{}", body.len(), body);
     let _ = stdout.flush();
-}
-
-fn publish_diagnostics_for_text(uri: &str, text: &str, diags: &[Diagnostic]) {
-    let lsp_diags: Vec<LspDiagnostic> = diags
-        .iter()
-        .map(|d| diag_to_lsp(text, d, Some(uri)))
-        .collect();
-    write_message(&json!({
-        "jsonrpc": "2.0",
-        "method": "textDocument/publishDiagnostics",
-        "params": {
-            "uri": uri,
-            "diagnostics": lsp_diags
-        }
-    }));
 }
 
 fn diag_to_lsp(text: &str, d: &Diagnostic, uri: Option<&str>) -> LspDiagnostic {
