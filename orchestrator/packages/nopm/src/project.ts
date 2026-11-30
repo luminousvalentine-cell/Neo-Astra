@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, lstatSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { loadManifest, loadBuildManifest, type ManifestDocument } from "@neo-astra/manifest";
@@ -44,6 +44,8 @@ export function readProject(
   const manifest = loadManifest(absolute);
   const buildManifest = loadBuildManifest(absolute);
   const source = readFileSync(manifest.file.path, "utf8");
+  const buildSource =
+    buildManifest === undefined ? "" : readFileSync(buildManifest.file.path, "utf8");
   const data = { ...manifest.data, ...(buildManifest?.data ?? {}) };
   const packageRecord = recordValue(data, "package");
   const registryRecord = recordValue(data, "registry");
@@ -53,7 +55,7 @@ export function readProject(
     directory: absolute,
     file: manifest.file,
     source,
-    manifestHash: hashManifestSource(source),
+    manifestHash: hashManifestSource(`${source}\n--- build.json ---\n${buildSource}`),
     packageName: stringValue(packageRecord, "name") ?? null,
     packageVersion: stringValue(packageRecord, "version") ?? null,
     dependencies: readDependencies(data, registryRecord),
@@ -72,9 +74,13 @@ export function packageDirectory(projectRoot: string, id: PackageId): string {
   }
 
   const target = resolve(projectRoot, id.path);
-  const normalizedRoot = projectRoot.split("\\").join("/").replace(/\/+$/, "");
-  const normalizedTarget = target.split("\\").join("/");
+  const realTarget = existsSync(target) ? realpathSync(target) : target;
+  const realRoot = existsSync(projectRoot) ? realpathSync(projectRoot) : resolve(projectRoot);
+  let normalizedRoot = realRoot.split("\\").join("/");
+  while (normalizedRoot.endsWith("/")) normalizedRoot = normalizedRoot.slice(0, -1);
+  const normalizedTarget = realTarget.split("\\").join("/");
   if (
+    (existsSync(target) && lstatSync(target).isSymbolicLink()) ||
     normalizedTarget !== normalizedRoot &&
     !normalizedTarget.startsWith(`${normalizedRoot}/`)
   ) {
@@ -95,14 +101,16 @@ function readDependencies(
   const defaultSource = stringValue(registry, "defaultSource") ?? "nova";
   const dependencies: ProjectDependency[] = [];
 
-  for (const alias of Object.keys(raw).sort()) {
+  for (const alias of Object.keys(raw).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))) {
     const declaration = raw[alias];
     const request = dependencyRequest(alias, declaration, defaultSource);
     const targets =
       isRecord(declaration) && Array.isArray(declaration["targets"])
         ? stringArray(declaration["targets"], `dependency '${alias}' targets`)
         : [];
-    dependencies.push(Object.freeze({ alias, request, targets: Object.freeze(targets) }));
+    const scopedRequest =
+      targets.length === 0 ? request : { ...request, targets: Object.freeze(targets) };
+    dependencies.push(Object.freeze({ alias, request: scopedRequest, targets: Object.freeze(targets) }));
   }
 
   return Object.freeze(dependencies);
@@ -186,7 +194,7 @@ function readTargets(
   const defaultMode = stringValue(build, "defaultMode");
   const targets: TargetSpec[] = [];
 
-  for (const name of Object.keys(raw).sort()) {
+  for (const name of Object.keys(raw).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))) {
     const declaration = raw[name];
     if (!isRecord(declaration)) {
       throw new NopmError("NP0006", `Target '${name}' must be an object.`, name);
@@ -237,7 +245,7 @@ function readTargets(
 function readPackageSources(data: Record<string, unknown>): Readonly<Record<string, boolean>> {
   const raw = recordValue(data, "packageSources");
   const sources: Record<string, boolean> = {};
-  for (const key of Object.keys(raw).sort()) {
+  for (const key of Object.keys(raw).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))) {
     const value = raw[key];
     if (typeof value === "boolean") {
       sources[key] = value;
@@ -259,7 +267,7 @@ function collectCapabilities(raw: Record<string, unknown>): readonly string[] {
       }
     }
   }
-  return Object.freeze([...capabilities].sort());
+  return Object.freeze([...capabilities].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)));
 }
 
 function defaultModeFor(name: string, backend: string): Mode {

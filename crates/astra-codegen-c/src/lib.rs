@@ -65,7 +65,22 @@ pub struct GeneratedC {
     pub target: String,
 }
 
+fn check_integer_policy(policy: IntegerPolicy) -> Result<(), BackendError> {
+    match policy {
+        IntegerPolicy::Wrapping => Ok(()),
+        IntegerPolicy::SafeChecked => Err(BackendError::new(
+            "NS8001",
+            "integer policy 'safe-checked' is not supported by the C backend; build for js/ts or use 'wrapping'",
+        )),
+        IntegerPolicy::Arbitrary => Err(BackendError::new(
+            "NS8001",
+            "integer policy 'arbitrary' is not supported by the C backend; build for js/ts or use 'wrapping'",
+        )),
+    }
+}
+
 pub fn generate(module: &CModule) -> Result<GeneratedC, BackendError> {
+    check_integer_policy(module.integer_policy)?;
     emit::emit(module).map(strip_generated)
 }
 
@@ -101,6 +116,9 @@ pub enum EmitKind {
 }
 
 pub fn generate_project(entries: &[ProjectEntry]) -> Result<Vec<GeneratedC>, BackendError> {
+    for entry in entries {
+        check_integer_policy(entry.module.integer_policy)?;
+    }
     emit::emit_project(entries, true)
         .map(|generated| generated.into_iter().map(strip_generated).collect())
 }
@@ -109,6 +127,9 @@ pub fn generate_project_with_kind(
     entries: &[ProjectEntry],
     kind: EmitKind,
 ) -> Result<Vec<GeneratedC>, BackendError> {
+    for entry in entries {
+        check_integer_policy(entry.module.integer_policy)?;
+    }
     emit::emit_project(entries, kind == EmitKind::Executable)
         .map(|generated| generated.into_iter().map(strip_generated).collect())
 }

@@ -49,6 +49,15 @@ pub enum IntegerPolicy {
     Arbitrary,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StringModel {
+    #[default]
+    Utf8,
+
+    Native,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleIr {
@@ -65,6 +74,9 @@ pub struct ModuleIr {
     pub manual_memory_scopes: Vec<astra_core::span::Span>,
 
     pub integer_policy: IntegerPolicy,
+
+    #[serde(default)]
+    pub ffi: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +94,12 @@ pub struct CompileRequest {
 
     #[serde(default)]
     pub integer_policy: IntegerPolicy,
+
+    #[serde(default)]
+    pub strings_model: StringModel,
+
+    #[serde(default)]
+    pub ffi: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,6 +342,12 @@ pub struct ProjectCheckRequest {
 
     #[serde(default)]
     pub integer_policy: IntegerPolicy,
+
+    #[serde(default)]
+    pub strings_model: StringModel,
+
+    #[serde(default)]
+    pub ffi: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +436,8 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
                 "target": request.target,
                 "mode": request.mode.unwrap_or(Mode::Core),
                 "modeSource": if request.mode.is_some() { "explicit" } else { "inferred" },
+                "integerPolicy": request.integer_policy,
+                "stringsModel": request.strings_model,
             }),
         };
     }
@@ -450,6 +476,8 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
         "inferredModes": inferred_modes,
         "modeReasons": project_inference.reasons,
         "modeExplanation": project_inference.explain(),
+        "integerPolicy": request.integer_policy,
+        "stringsModel": request.strings_model,
     });
 
     if request.mode.is_none() && !project_inference.is_ok() {
@@ -533,6 +561,7 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
             annotations: result.annotations.clone(),
             manual_memory_scopes: result.manual_memory_scopes.clone(),
             integer_policy: request.integer_policy,
+            ffi: request.ffi.clone(),
         });
         module_results.insert(
             key.clone(),
@@ -588,6 +617,8 @@ pub fn check_project(request: &ProjectCheckRequest) -> ProjectCheckResponse {
             "inferredModes": inferred_modes,
             "modeReasons": project_inference.reasons,
             "modeExplanation": project_inference.explain(),
+            "integerPolicy": request.integer_policy,
+            "stringsModel": request.strings_model,
         }),
     }
 }
@@ -608,6 +639,9 @@ pub struct ProjectCompileRequest {
 
     #[serde(default)]
     pub integer_policy: IntegerPolicy,
+
+    #[serde(default)]
+    pub strings_model: StringModel,
 
     #[serde(default)]
     pub library: bool,
@@ -851,6 +885,7 @@ pub fn compile_project(request: &ProjectCompileRequest) -> ProjectCompileRespons
                     "mode": selected_mode,
                     "target": request.target,
                     "integerPolicy": request.integer_policy,
+                    "stringsModel": request.strings_model,
                 }),
             }
         }
@@ -885,7 +920,11 @@ impl FrontendCompiler {
                 )
                 .with_hint("Use target 'js', 'ts', or 'c'."),
             ])
-            .with_metadata(json!({ "target": request.target }));
+            .with_metadata(json!({
+                "target": request.target,
+                "integerPolicy": request.integer_policy,
+                "stringsModel": request.strings_model,
+            }));
         }
 
         self.run(request, true)
@@ -935,6 +974,7 @@ impl FrontendCompiler {
                                     "modeExplanation": inference.explain(),
                                     "target": request.target,
                                     "integerPolicy": request.integer_policy,
+                                    "stringsModel": request.strings_model,
                                 });
                                 let mut response = CompileResponse::success(Program { name })
                                     .with_metadata(metadata);
@@ -947,6 +987,7 @@ impl FrontendCompiler {
                                         annotations: checked.annotations.clone(),
                                         manual_memory_scopes: checked.manual_memory_scopes.clone(),
                                         integer_policy: request.integer_policy,
+                                        ffi: request.ffi.clone(),
                                     };
 
                                     if request.target == "c" {
@@ -1207,10 +1248,29 @@ fn explain_for_request(request: &CompileRequest) -> ExplainResponse {
             edition: request.edition,
         },
     ) {
-        Ok(module) => ExplainResponse::success(infer_module_mode_named(
-            &module,
-            request.source.path.clone(),
-        )),
+        Ok(module) => {
+            let mut inference = infer_module_mode_named(&module, request.source.path.clone());
+            if let Some(explicit) = request.mode {
+                inference.explicit_mode = Some(explicit);
+                if !explicit.allows(inference.required_mode) {
+                    inference.diagnostics.push(Diagnostic::error(
+                        "NS5001",
+                        format!(
+                            "Explicit mode '{}' does not satisfy required mode '{}'.",
+                            explicit.as_str(),
+                            inference.required_mode.as_str()
+                        ),
+                    ));
+                }
+            }
+            ExplainResponse {
+                api_version: API_VERSION.to_owned(),
+                ok: inference.is_ok(),
+                inference: Some(inference.clone()),
+                explanation: Some(inference.explain()),
+                diagnostics: inference.diagnostics.clone(),
+            }
+        }
         Err(diagnostics) => ExplainResponse::failure(diagnostics),
     }
 }

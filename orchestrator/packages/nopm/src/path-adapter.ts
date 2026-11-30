@@ -1,4 +1,6 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 
 import {
   NopmError,
@@ -55,8 +57,39 @@ export function resolvePathPackage(
     targets: project.targets.map((target) => target.name),
     capabilities: project.capabilities,
     resolved: id.path,
-    lifecycleScripts: false,
+    integrity: hashPathPackage(directory),
+    lifecycleScripts: hasLifecycleScripts(directory),
   });
+}
+
+function hasLifecycleScripts(directory: string): boolean {
+  const manifestPath = join(directory, "core.json");
+  if (!existsSync(manifestPath)) return false;
+  return /"scripts"\s*:\s*\{[^}]*"postinstall"/u.test(readFileSync(manifestPath, "utf8"));
+}
+
+export function hashPathPackage(
+  directory: string,
+  excluded: readonly string[] = [],
+): string {
+  const files: string[] = [];
+  const visit = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (excluded.includes(entry.name)) continue;
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.isFile()) files.push(full);
+    }
+  };
+  visit(resolve(directory));
+  files.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  const hash = createHash("sha256");
+  for (const file of files) {
+    hash.update(relative(directory, file).replaceAll("\\", "/"));
+    hash.update("\0");
+    hash.update(readFileSync(file));
+  }
+  return `sha256:${hash.digest("hex")}`;
 }
 
 export function pathDependencies(descriptor: PackageDescriptor): DependencyRequest[] {

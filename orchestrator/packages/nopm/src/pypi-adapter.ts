@@ -9,9 +9,9 @@ import {
   type PackageId,
 } from "./index.js";
 import type { AdapterResolution } from "./npm-adapter.js";
+import { fetchJsonObject as fetchJson } from "./http.js";
 
 const PYPI = "https://pypi.org";
-const USER_AGENT = "neo-astra-nopm/0.1.0";
 
 export interface PyPiAdapterOptions {
   readonly fetchImpl?: typeof fetch;
@@ -116,52 +116,20 @@ async function latestVersion(
 
 function parseRequirement(requirement: string): { name: string; spec: string } | null {
   const withoutMarker = requirement.split(";")[0]?.trim() ?? "";
-  const match = /^([A-Za-z0-9._-]+)\s*(.*)$/.exec(withoutMarker);
-  if (match === null) {
+  const head = /^([A-Za-z0-9._-]+)(?:\s*([<>=!~]+))?/u.exec(withoutMarker);
+  if (head === null || head[1] === undefined) {
     return null;
   }
-  const name = (match[1] ?? "").replace(/_/g, "-").toLowerCase();
-  const requirementText = match[2] ?? "";
-  const exact = /(?:^|[, ])==\s*([A-Za-z0-9._+!-]+)/.exec(requirementText);
-  if (exact !== null) {
-    return { name, spec: `pypi:${name}@${exact[1]}` };
+  const rawName = head[1];
+  const name = rawName.replace(/_/g, "-").toLowerCase();
+  const pinned = /(?:^|[^=])==(?!=)\s*([A-Za-z0-9._+!-]+)/u.exec(withoutMarker);
+  if (pinned !== null && pinned[1] !== undefined) {
+    return { name, spec: `pypi:${name}@${pinned[1]}` };
   }
-  if (requirementText.trim().length === 0) {
+  if (head[2] === undefined && withoutMarker.slice(rawName.length).trim().length === 0) {
     return { name, spec: `pypi:${name}` };
   }
   return null;
-}
-
-async function fetchJson(
-  fetchImpl: typeof fetch,
-  url: string,
-  action: string,
-): Promise<Record<string, unknown>> {
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-    });
-  } catch (error) {
-    throw new NopmError("NP0011", `Unable to ${action}: ${error instanceof Error ? error.message : String(error)}`, url, {
-      cause: error,
-    });
-  }
-  if (!response.ok) {
-    throw new NopmError("NP0011", `Unable to ${action}: HTTP ${response.status}.`, url);
-  }
-  let value: unknown;
-  try {
-    value = await response.json();
-  } catch (error) {
-    throw new NopmError("NP0011", `Unable to parse JSON while trying to ${action}.`, url, {
-      cause: error,
-    });
-  }
-  if (!isRecord(value)) {
-    throw new NopmError("NP0011", `Unexpected JSON while trying to ${action}.`, url);
-  }
-  return value;
 }
 
 function stringField(value: Record<string, unknown>, key: string): string | null {

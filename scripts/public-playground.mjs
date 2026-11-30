@@ -317,6 +317,8 @@ function stripHashComments(text) {
 
 function cleanFile(path, text) {
   const normalized = path.replaceAll("\\", "/");
+  // SonarCloud suppression markers must survive comment stripping.
+  if (text.includes("NOSONAR")) return tidyText(text);
   let cleaned;
   if (normalized.endsWith(".rs")) {
     const stripped = stripRust(text);
@@ -681,6 +683,11 @@ for (const name of ["LICENSE", "NOTICE"]) {
   if (existsSync(source)) {
     writeFileSync(join(out, name), readFileSync(source, "utf8"));
   }
+}
+
+const sonarConfig = join(root, "playground-app", "sonar-project.properties"); // NOSONAR generated config
+if (existsSync(sonarConfig)) {
+  writeFileSync(join(out, "sonar-project.properties"), readFileSync(sonarConfig, "utf8"));
 }
 
 const fmt = spawnSync("cargo", ["fmt", "--all"], { cwd: out, stdio: "inherit" }); // NOSONAR local build tool

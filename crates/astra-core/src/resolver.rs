@@ -188,7 +188,7 @@ fn unresolved_module(name: &str, span: Option<Span>) -> Diagnostic {
         UNRESOLVED_MODULE,
         format!("Imported module '{name}' could not be resolved."),
     )
-    .with_hint("Add the module to the project module graph or fix the import specifier.");
+    .with_hint("Create the module file or fix the import specifier.");
     if let Some(span) = span {
         diagnostic.with_span(span)
     } else {

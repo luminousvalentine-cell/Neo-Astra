@@ -6,30 +6,33 @@ This repo is the public source mirror. It holds the production source plus the f
 
 ## Where things stand
 
-Neo Astra `1.2.0` is out. The table below is the current support contract.
+Neo Astra `1.3.0` is out. The table below is the current support contract.
 
 | Area | Status | Notes |
 | --- | --- | --- |
 | `core` mode | **Stable** | The only mode we call stable. |
-| `app` mode | **Partial** | The parts that exist work, but it isn't complete. |
-| `web` mode | **Preview** | The capability and backend pieces are there, but there's no finished library surface yet. |
-| `system` mode | **Preview** | Same story as web. |
-| `high` mode | **Planned** | Not implemented in 1.1. |
+| `app` mode | **Partial** | Console built-ins (`print`, `println`, `dbg`) require it. The rest of the mode is incomplete. |
+| `web` mode | **Preview** | `@tags(fetch)` requires it. The browser library surface isn't finished. |
+| `system` mode | **Preview** | `@tags(fs)`, `foreign module`, and `@memory:manual` require it. The native library surface isn't finished. |
+| `high` mode | **Planned** | Not implemented in 1.3. |
 | C17 target | **Shipped** | Emits executables, static libraries, and shared libraries. |
 | JavaScript ESM target | **Shipped** | Produces readable ESM output. |
 | TypeScript ESM target | **Shipped** | Produces readable TypeScript output. |
 | Nova runtime | **Shipped** | Covers `run`, `eval`, `watch`, `repl`, and `test` during development. |
 | NoPM | **Shipped** | Package graph, lockfile, store, and source adapters. |
-| Language server (LSP) | **In progress** | Phase 1 is under construction and isn't in the 1.1 package. |
+| Language server (LSP) | **Shipped** | Diagnostics, formatting, and project-aware mode inference are packaged in 1.3. |
 | Plugin host | **Later** | Not shipped. |
 | Wasm execution backend | **Later** | Not shipped. |
-| Browser playground | **Later** | Not shipped. |
+| Browser playground | **Shipped** | <https://luminousvalentine-cell.github.io/Neo-Astra-Playground/> |
+| Scoped tasks / channels | **Preview** | JS and TypeScript Web Workers for capture-free spawn bodies, with a Node eager fallback. |
 
-The 1.2.0 release archives are built for **Windows x64**, **Linux x64**, and **macOS arm64**. Other platforms may build from source, but they aren't official release targets yet.
+Modes are enforced from annotations and built-ins today. An explicit `@requires` that is narrower than a discovered requirement fails with `NS5001`; a project that needs both `web` and `system` fails with `NS5006`; a scoped block that tries to widen fails with `NS5002`.
+
+The 1.3.0 release archives are built for **Windows x64**, **Linux x64**, and **macOS arm64**. Other platforms may build from source, but they aren't official release targets yet.
 
 A browser playground is available at <https://luminousvalentine-cell.github.io/Neo-Astra-Playground/>. It uses the same Rust compiler core and JavaScript backend as the CLI, no server.
 
-In `1.2.0` the `astra` and `nopm` commands are native Rust binaries. `check`, `fmt`, `ast`, `explain`, `doctor`, C and native builds, and NoPM path flows need no Node.js or npm at runtime. Only JS and TypeScript builds use an isolated, on-demand Node bridge.
+In `1.3.0` the `astra` and `nopm` commands are native Rust binaries. `check`, `fmt`, `ast`, `explain`, `doctor`, C and native builds, and NoPM path flows need no Node.js or npm at runtime. Only JS and TypeScript builds use an isolated, on-demand Node bridge.
 
 Edition `0.1` remains the default and is unchanged. Edition `0.2` adds `if let` / `while let`, ranges (`a..b`, `a..=b`), integer bitwise operators, `char` literals, immediate lambdas, and the complete numeric suffix table. All are gated by the edition setting; see the language specification shipped with the release.
 
@@ -103,7 +106,7 @@ Native builds need a C compiler on your `PATH`, or a pinned toolchain declared i
 
 If you'd rather not type it all out, a ready-to-run copy lives in [`examples/hello`](examples/hello).
 
-## What's in 1.1
+## What's shipped
 
 - **A statically typed frontend.** That means a lexer, parser, resolver, capability and mode inference, a type checker, error effects, and structured diagnostics.
 - **Edition `0.2` language features.** `if let` / `while let`, ranges in `for` loops and slices, bitwise integer operators, `char` and scalar literals, immediate lambdas, and the complete integer/float suffix table, all behind the edition gate.
@@ -113,7 +116,7 @@ If you'd rather not type it all out, a ready-to-run copy lives in [`examples/hel
 - **NoPM package management**, with support for path, Git, npm, Cargo, PyPI, NuGet, OCI, and `sys:` sources.
 - **Standalone, stripped release archives** for the three supported platforms.
 
-Still on the way: the language server, plugin host, Wasm execution, Web Worker code generation, the browser playground, and `high` mode.
+Still on the way: the plugin host, Wasm execution, and `high` mode.
 
 ## Contributing
 

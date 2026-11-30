@@ -55,6 +55,8 @@ export interface ExplainResponse {
 
 export type IntegerPolicy = "wrapping" | "safe-checked" | "arbitrary";
 
+export type StringModel = "utf8" | "native";
+
 export interface TypeAnnotationIr {
   readonly span: DiagnosticSpan;
 
@@ -75,6 +77,7 @@ export interface ModuleIr {
 
   readonly manualMemoryScopes: readonly DiagnosticSpan[];
   readonly integerPolicy: IntegerPolicy;
+  readonly ffi?: Readonly<Record<string, unknown>>;
 }
 
 export interface CompileRequest {
@@ -82,6 +85,8 @@ export interface CompileRequest {
   readonly target?: "js" | "ts" | "c" | string;
   readonly mode?: Mode;
   readonly integerPolicy?: IntegerPolicy;
+  readonly stringsModel?: StringModel;
+  readonly ffi?: Readonly<Record<string, unknown>>;
 }
 
 export interface CompileResponse {
@@ -405,6 +410,7 @@ function parseModuleIr(value: unknown): ModuleIr {
     }),
     manualMemoryScopes: parsedScopes,
     integerPolicy,
+    ...(isRecord(value["ffi"]) ? { ffi: value["ffi"] as Readonly<Record<string, unknown>> } : {}),
   };
 }
 
@@ -445,6 +451,30 @@ function parseCompileResponse(value: unknown): CompileResponse {
   };
 }
 
+function projectParams(
+  request: ProjectCheckRequest | ProjectCompileRequest,
+  defaultTarget: string,
+): Record<string, unknown> {
+  return {
+    apiVersion: COMPILER_API_VERSION,
+    sources: request.sources,
+    target: request.target ?? defaultTarget,
+    ...(request.mode === undefined ? {} : { mode: request.mode }),
+    ...(request.integerPolicy === undefined ? {} : { integerPolicy: request.integerPolicy }),
+    ...(request.stringsModel === undefined ? {} : { stringsModel: request.stringsModel }),
+    ...(request.ffi === undefined ? {} : { ffi: request.ffi }),
+  };
+}
+
+function assertCompilerApiVersion(result: Record<string, unknown>): void {
+  if (result["apiVersion"] !== COMPILER_API_VERSION) {
+    throw new CompilerClientError(
+      "NS9005",
+      `Compiler returned API ${String(result["apiVersion"])}; expected ${COMPILER_API_VERSION}.`,
+    );
+  }
+}
+
 export class CompilerClient {
   readonly binaryPath: string;
 
@@ -458,148 +488,28 @@ export class CompilerClient {
   }
 
   compile(request: CompileRequest): CompileResponse {
-    const payload = JSON.stringify({
-      jsonrpc: "2.0",
-      id: "astra-compile",
-      method: "compile",
-      params: {
-        apiVersion: COMPILER_API_VERSION,
-        source: request.source,
-        target: request.target ?? "js",
-        ...(request.mode === undefined ? {} : { mode: request.mode }),
-        ...(request.integerPolicy === undefined
-          ? {}
-          : { integerPolicy: request.integerPolicy }),
-      },
-    });
-
-    const result = spawnSync(this.binaryPath, [], {
-      input: payload,
-      cwd: this.cwd,
-      encoding: "utf8",
-      maxBuffer: 32 * 1024 * 1024,
-      windowsHide: true,
-      ...(this.timeoutMs === undefined ? {} : { timeout: this.timeoutMs }),
-    });
-
-    if (result.error !== undefined) {
-      throw new CompilerClientError(
-        "NS9004",
-        `Unable to run compiler '${this.binaryPath}': ${result.error.message}`,
-        { cause: result.error },
-      );
-    }
-
-    if (result.status !== 0) {
-      const detail = result.stderr.trim();
-      throw new CompilerClientError(
-        "NS9004",
-        `Compiler exited with status ${result.status ?? "unknown"}${detail.length === 0 ? "" : `: ${detail}`}`,
-      );
-    }
-
-    const output = result.stdout.trim();
-    if (output.length === 0) {
-      throw new CompilerClientError("NS9005", "Compiler returned an empty response.");
-    }
-
-    let response: unknown;
-    try {
-      response = JSON.parse(output);
-    } catch (error) {
-      throw new CompilerClientError("NS9005", "Compiler returned invalid JSON.", {
-        cause: error,
-      });
-    }
-
-    if (!isRecord(response) || response["jsonrpc"] !== "2.0") {
-      throw new CompilerClientError("NS9005", "Compiler returned an invalid JSON-RPC response.");
-    }
-
-    if (response["error"] !== undefined && response["error"] !== null) {
-      const rpcError = response["error"];
-      const code =
-        isRecord(rpcError) && typeof rpcError["code"] === "number"
-          ? rpcError["code"]
-          : -32603;
-      const message =
-        isRecord(rpcError) && typeof rpcError["message"] === "string"
-          ? rpcError["message"]
-          : "Unknown compiler error.";
-      throw new CompilerClientError("NS9006", `Compiler request failed (${code}): ${message}`);
-    }
-
-    return parseCompileResponse(response["result"]);
+    const result = this.send(
+      "compile",
+      "astra-compile",
+      this.compileParams(request),
+      32 * 1024 * 1024,
+    );
+    return parseCompileResponse(result);
   }
 
   format(request: FormatRequest): FormatResponse {
-    const payload = JSON.stringify({
-      jsonrpc: "2.0",
-      id: "astra-format",
-      method: "format",
-      params: {
+    const result = this.send(
+      "format",
+      "astra-format",
+      {
         apiVersion: COMPILER_API_VERSION,
         source: request.source,
         target: request.target ?? "js",
         ...(request.mode === undefined ? {} : { mode: request.mode }),
       },
-    });
-
-    const result = spawnSync(this.binaryPath, [], {
-      input: payload,
-      cwd: this.cwd,
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true,
-      ...(this.timeoutMs === undefined ? {} : { timeout: this.timeoutMs }),
-    });
-
-    if (result.error !== undefined) {
-      throw new CompilerClientError(
-        "NS9004",
-        `Unable to run compiler '${this.binaryPath}': ${result.error.message}`,
-        { cause: result.error },
-      );
-    }
-
-    if (result.status !== 0) {
-      const detail = result.stderr.trim();
-      throw new CompilerClientError(
-        "NS9004",
-        `Compiler exited with status ${result.status ?? "unknown"}${detail.length === 0 ? "" : `: ${detail}`}`,
-      );
-    }
-
-    const output = result.stdout.trim();
-    if (output.length === 0) {
-      throw new CompilerClientError("NS9005", "Compiler returned an empty response.");
-    }
-
-    let response: unknown;
-    try {
-      response = JSON.parse(output);
-    } catch (error) {
-      throw new CompilerClientError("NS9005", "Compiler returned invalid JSON.", { cause: error });
-    }
-
-    if (!isRecord(response) || response["jsonrpc"] !== "2.0") {
-      throw new CompilerClientError("NS9005", "Compiler returned an invalid JSON-RPC response.");
-    }
-
-    if (response["error"] !== undefined && response["error"] !== null) {
-      const rpcError = response["error"];
-      const code =
-        isRecord(rpcError) && typeof rpcError["code"] === "number"
-          ? rpcError["code"]
-          : -32603;
-      const message =
-        isRecord(rpcError) && typeof rpcError["message"] === "string"
-          ? rpcError["message"]
-          : "Unknown compiler error.";
-      throw new CompilerClientError("NS9006", `Compiler request failed (${code}): ${message}`);
-    }
-
-    return parseFormatResponse(response["result"]);
+      16 * 1024 * 1024,
+    );
+    return parseFormatResponse(result);
   }
 
   formatSource(
@@ -625,12 +535,7 @@ export class CompilerClient {
     ) {
       throw new CompilerClientError("NS9005", "Compiler returned an invalid AST result.");
     }
-    if (result["apiVersion"] !== COMPILER_API_VERSION) {
-      throw new CompilerClientError(
-        "NS9005",
-        `Compiler returned API ${result["apiVersion"]}; expected ${COMPILER_API_VERSION}.`,
-      );
-    }
+    assertCompilerApiVersion(result);
     const ast = result["ast"];
     return {
       apiVersion: result["apiVersion"],
@@ -655,12 +560,7 @@ export class CompilerClient {
     ) {
       throw new CompilerClientError("NS9005", "Compiler returned an invalid explain result.");
     }
-    if (result["apiVersion"] !== COMPILER_API_VERSION) {
-      throw new CompilerClientError(
-        "NS9005",
-        `Compiler returned API ${result["apiVersion"]}; expected ${COMPILER_API_VERSION}.`,
-      );
-    }
+    assertCompilerApiVersion(result);
     const inference = result["inference"];
     const explanation = result["explanation"];
     return {
@@ -693,12 +593,7 @@ export class CompilerClient {
     ) {
       throw new CompilerClientError("NS9005", "Compiler returned an invalid migrate result.");
     }
-    if (result["apiVersion"] !== COMPILER_API_VERSION) {
-      throw new CompilerClientError(
-        "NS9005",
-        `Compiler returned API ${result["apiVersion"]}; expected ${COMPILER_API_VERSION}.`,
-      );
-    }
+    assertCompilerApiVersion(result);
     return {
       apiVersion: result["apiVersion"],
       ok: result["ok"],
@@ -717,10 +612,14 @@ export class CompilerClient {
       ...(request.integerPolicy === undefined
         ? {}
         : { integerPolicy: request.integerPolicy }),
+      ...(request.stringsModel === undefined
+        ? {}
+        : { stringsModel: request.stringsModel }),
+      ...(request.ffi === undefined ? {} : { ffi: request.ffi }),
     };
   }
 
-  private send(
+  send(
     method: string,
     id: string,
     params: unknown,
@@ -806,6 +705,8 @@ export interface ProjectCheckRequest {
   readonly target?: string;
   readonly mode?: Mode;
   readonly integerPolicy?: IntegerPolicy;
+  readonly stringsModel?: StringModel;
+  readonly ffi?: Readonly<Record<string, unknown>>;
 }
 
 export interface ModuleCheckResult {
@@ -843,6 +744,8 @@ export interface ProjectCompileRequest {
   readonly target?: string;
   readonly mode?: Mode;
   readonly integerPolicy?: IntegerPolicy;
+  readonly stringsModel?: StringModel;
+  readonly ffi?: Readonly<Record<string, unknown>>;
 
   readonly library?: boolean;
 
@@ -999,72 +902,13 @@ CompilerClient.prototype.checkProject = function (
   this: CompilerClient,
   request: ProjectCheckRequest,
 ): ProjectCheckResponse {
-  const payload = JSON.stringify({
-    jsonrpc: "2.0",
-    id: "astra-check-project",
-    method: "check_project",
-    params: {
-      apiVersion: COMPILER_API_VERSION,
-      sources: request.sources,
-      target: request.target ?? "js",
-      ...(request.mode === undefined ? {} : { mode: request.mode }),
-      ...(request.integerPolicy === undefined
-        ? {}
-        : { integerPolicy: request.integerPolicy }),
-    },
-  });
-
-  const result = spawnSync(this.binaryPath, [], {
-    input: payload,
-    cwd: (this as unknown as { cwd: string }).cwd,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-    windowsHide: true,
-  });
-
-  if (result.error !== undefined) {
-    throw new CompilerClientError(
-      "NS9004",
-      `Unable to run compiler '${this.binaryPath}': ${result.error.message}`,
-      { cause: result.error },
-    );
-  }
-  if (result.status !== 0) {
-    const detail = result.stderr.trim();
-    throw new CompilerClientError(
-      "NS9004",
-      `Compiler exited with status ${result.status ?? "unknown"}${detail.length === 0 ? "" : `: ${detail}`}`,
-    );
-  }
-
-  const output = result.stdout.trim();
-  if (output.length === 0) {
-    throw new CompilerClientError("NS9005", "Compiler returned an empty response.");
-  }
-
-  let response: unknown;
-  try {
-    response = JSON.parse(output);
-  } catch (error) {
-    throw new CompilerClientError("NS9005", "Compiler returned invalid JSON.", { cause: error });
-  }
-
-  if (!isRecord(response) || response["jsonrpc"] !== "2.0") {
-    throw new CompilerClientError("NS9005", "Compiler returned an invalid JSON-RPC response.");
-  }
-
-  if (response["error"] !== undefined && response["error"] !== null) {
-    const rpcError = response["error"];
-    const code =
-      isRecord(rpcError) && typeof rpcError["code"] === "number" ? rpcError["code"] : -32603;
-    const message =
-      isRecord(rpcError) && typeof rpcError["message"] === "string"
-        ? rpcError["message"]
-        : "Unknown compiler error.";
-    throw new CompilerClientError("NS9006", `Compiler request failed (${code}): ${message}`);
-  }
-
-  return parseProjectCheckResponse(response["result"]);
+  const result = this.send(
+    "check_project",
+    "astra-check-project",
+    projectParams(request, "js"),
+    16 * 1024 * 1024,
+  );
+  return parseProjectCheckResponse(result);
 };
 
 export interface CompilerClient {
@@ -1076,76 +920,20 @@ CompilerClient.prototype.compileProject = function (
   this: CompilerClient,
   request: ProjectCompileRequest,
 ): ProjectCompileResponse {
-  const payload = JSON.stringify({
-    jsonrpc: "2.0",
-    id: "astra-compile-project",
-    method: "compile_project",
-    params: {
-      apiVersion: COMPILER_API_VERSION,
-      sources: request.sources,
-      target: request.target ?? "c",
-      ...(request.mode === undefined ? {} : { mode: request.mode }),
-      ...(request.integerPolicy === undefined
-        ? {}
-        : { integerPolicy: request.integerPolicy }),
+  const result = this.send(
+    "compile_project",
+    "astra-compile-project",
+    {
+      ...projectParams(request, "c"),
       ...(request.library === true ? { library: true } : {}),
       ...(request.importMap === undefined || Object.keys(request.importMap).length === 0
         ? {}
         : { importMap: request.importMap }),
     },
-  });
+    64 * 1024 * 1024,
+  );
 
-  const result = spawnSync(this.binaryPath, [], {
-    input: payload,
-    cwd: (this as unknown as { cwd: string }).cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    windowsHide: true,
-  });
-
-  if (result.error !== undefined) {
-    throw new CompilerClientError(
-      "NS9004",
-      `Unable to run compiler '${this.binaryPath}': ${result.error.message}`,
-      { cause: result.error },
-    );
-  }
-  if (result.status !== 0) {
-    const detail = result.stderr.trim();
-    throw new CompilerClientError(
-      "NS9004",
-      `Compiler exited with status ${result.status ?? "unknown"}${detail.length === 0 ? "" : `: ${detail}`}`,
-    );
-  }
-
-  const output = result.stdout.trim();
-  if (output.length === 0) {
-    throw new CompilerClientError("NS9005", "Compiler returned an empty response.");
-  }
-
-  let response: unknown;
-  try {
-    response = JSON.parse(output);
-  } catch (error) {
-    throw new CompilerClientError("NS9005", "Compiler returned invalid JSON.", { cause: error });
-  }
-
-  if (!isRecord(response) || response["jsonrpc"] !== "2.0") {
-    throw new CompilerClientError("NS9005", "Compiler returned an invalid JSON-RPC response.");
-  }
-
-  if (response["error"] !== undefined && response["error"] !== null) {
-    const rpcError = response["error"];
-    const code =
-      isRecord(rpcError) && typeof rpcError["code"] === "number" ? rpcError["code"] : -32603;
-    const message =
-      isRecord(rpcError) && typeof rpcError["message"] === "string"
-        ? rpcError["message"]
-        : "Unknown compiler error.";
-    throw new CompilerClientError("NS9006", `Compiler request failed (${code}): ${message}`);
-  }
-
-  return parseProjectCompileResponse(response["result"]);
+  return parseProjectCompileResponse(result);
 };
 
 export interface CompilerClient {

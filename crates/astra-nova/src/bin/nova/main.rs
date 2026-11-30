@@ -447,7 +447,19 @@ pub(crate) fn execute_file(path: &str, mode: Mode, infer_mode: bool, json: bool)
         allow_root_escape: false,
     }) {
         Ok(project) => project,
-        Err(error) => return emit_project_error(&error, "run", mode, json),
+        Err(error) => {
+            let text = fs::read_to_string(file).unwrap_or_default();
+            let inferred = resolve_source_mode(
+                &text,
+                NovaOptions {
+                    mode,
+                    infer_mode,
+                    ..NovaOptions::default()
+                },
+            )
+            .unwrap_or(mode);
+            return emit_project_error(&error, "run", inferred, json);
+        }
     };
     let selected_mode = project.mode;
     let entry_id = project.entry.clone();

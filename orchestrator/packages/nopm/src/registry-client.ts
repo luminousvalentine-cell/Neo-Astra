@@ -35,7 +35,9 @@ export async function resolveRegistryPackage(
     );
   }
 
-  const url = `${options.registry.replace(/\/+$/, "")}/v1/packages/${encodeURIComponent(id.name)}/${encodeURIComponent(id.version)}`;
+  let registry = options.registry;
+  while (registry.endsWith("/")) registry = registry.slice(0, -1);
+  const url = `${registry}/v1/packages/${encodeURIComponent(id.name)}/${encodeURIComponent(id.version)}`;
   const response = await fetchRegistry(options, url);
   if (!response.ok) {
     throw new NopmError(

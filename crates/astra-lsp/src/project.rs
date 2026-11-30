@@ -30,7 +30,17 @@ pub struct ProjectSnapshot {
 
 impl ProjectSnapshot {
     #[must_use]
+    #[allow(dead_code)]
     pub fn load(root: &Path, buffers: &HashMap<String, String>) -> Self {
+        Self::load_with_edition(root, buffers, Edition::V0_1)
+    }
+
+    #[must_use]
+    pub fn load_with_edition(
+        root: &Path,
+        buffers: &HashMap<String, String>,
+        edition: Edition,
+    ) -> Self {
         let root = canonical_path(root);
         let mut files: Vec<PathBuf> = Vec::new();
         let mut seen = HashSet::new();
@@ -96,9 +106,11 @@ impl ProjectSnapshot {
             api_version: API_VERSION.to_owned(),
             sources: units,
             target: "js".to_owned(),
-            edition: Edition::V0_1,
+            edition,
             mode: None,
             integer_policy: Default::default(),
+            strings_model: Default::default(),
+            ffi: Default::default(),
         });
 
         let mut modules = BTreeMap::new();
@@ -138,9 +150,11 @@ impl ProjectSnapshot {
                     text: module.text.clone(),
                 },
                 target: "js".to_owned(),
-                edition: Edition::V0_1,
+                edition,
                 mode: None,
                 integer_policy: Default::default(),
+                strings_model: Default::default(),
+                ffi: Default::default(),
             });
             module.ir = response.ir;
         }
@@ -155,6 +169,11 @@ impl ProjectSnapshot {
 
     #[must_use]
     pub fn single(uri: &str, text: &str) -> Self {
+        Self::single_with_edition(uri, text, Edition::V0_1)
+    }
+
+    #[must_use]
+    pub fn single_with_edition(uri: &str, text: &str, edition: Edition) -> Self {
         let path = uri_to_path(uri).unwrap_or_else(|| PathBuf::from("buffer.ns"));
         let path = canonical_path(&path);
         let key = path
@@ -173,9 +192,11 @@ impl ProjectSnapshot {
                 text: text.to_owned(),
             },
             target: "js".to_owned(),
-            edition: Edition::V0_1,
+            edition,
             mode: None,
             integer_policy: Default::default(),
+            strings_model: Default::default(),
+            ffi: Default::default(),
         });
 
         let mut modules = BTreeMap::new();

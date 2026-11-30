@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -5,7 +6,7 @@ use std::process::{Command, ExitCode};
 
 use astra_compiler_api::{
     API_VERSION, CompileRequest, FrontendCompiler, ProjectCompileRequest, ProjectSourceUnit,
-    SourceUnit,
+    SourceUnit, StringModel,
 };
 use astra_core::mode::Mode;
 use astra_manifest::TargetSection;
@@ -19,6 +20,28 @@ struct BuildReport {
     entry: String,
     output: Option<String>,
     diagnostics: Vec<ReportedDiagnostic>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    metadata: BTreeMap<String, String>,
+}
+
+fn build_metadata(project: &ProjectManifests) -> BTreeMap<String, String> {
+    let mut metadata = BTreeMap::new();
+    metadata.insert(
+        "integerPolicy".to_owned(),
+        match project.integer_policy() {
+            astra_compiler_api::IntegerPolicy::Wrapping => "wrapping".to_owned(),
+            astra_compiler_api::IntegerPolicy::SafeChecked => "safe-checked".to_owned(),
+            astra_compiler_api::IntegerPolicy::Arbitrary => "arbitrary".to_owned(),
+        },
+    );
+    metadata.insert(
+        "stringsModel".to_owned(),
+        match project.string_model() {
+            StringModel::Utf8 => "utf8".to_owned(),
+            StringModel::Native => "native".to_owned(),
+        },
+    );
+    metadata
 }
 
 #[derive(Default)]
@@ -149,6 +172,7 @@ fn option_error(option: &str) -> Box<ReportedDiagnostic> {
     ))
 }
 
+#[allow(clippy::result_large_err)]
 fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
     let fatal = |diagnostic| fatal_report(options, diagnostic);
     let project_dir = options.project.clone().unwrap_or_else(|| ".".to_owned());
@@ -295,6 +319,8 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         ));
     }
     let integer_policy = project.integer_policy();
+    let strings_model = project.string_model();
+    let metadata = build_metadata(&project);
 
     let mut files = Vec::new();
     let mut diagnostics = Vec::new();
@@ -309,6 +335,8 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             edition: project.edition(),
             mode,
             integer_policy,
+            strings_model,
+            ffi: project.ffi_value(),
         };
         let response = FrontendCompiler.compile(&request);
         diagnostics.extend(
@@ -356,6 +384,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             edition: project.edition(),
             mode,
             integer_policy,
+            strings_model,
             library: library_mode,
             import_map: Default::default(),
         };
@@ -410,6 +439,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
             entry: entry_key,
             output: None,
             diagnostics,
+            metadata,
         });
     }
 
@@ -548,6 +578,7 @@ fn run_build(options: &BuildOptions) -> Result<BuildReport, BuildReport> {
         entry: entry_key,
         output: Some(display_path(&output_path.to_string_lossy())),
         diagnostics,
+        metadata,
     })
 }
 
@@ -1035,6 +1066,7 @@ fn fatal_report(options: &BuildOptions, diagnostic: ReportedDiagnostic) -> Build
         entry: String::new(),
         output: None,
         diagnostics: vec![diagnostic],
+        metadata: BTreeMap::new(),
     }
 }
 
@@ -1050,6 +1082,7 @@ fn report_error(
         entry: entry.to_owned(),
         output: None,
         diagnostics: vec![diagnostic],
+        metadata: BTreeMap::new(),
     }
 }
 
@@ -1207,6 +1240,7 @@ fn find_orchestrator_cli() -> Option<PathBuf> {
     None
 }
 
+#[allow(clippy::result_large_err)]
 fn run_js_ts_bridge(
     project: &crate::ProjectManifests,
     target_name: &str,
@@ -1340,6 +1374,7 @@ fn run_js_ts_bridge(
             entry,
             output: out,
             diagnostics: diags,
+            metadata: build_metadata(project),
         };
         if output.status.success() {
             Ok(build_report)

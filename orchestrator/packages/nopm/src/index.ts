@@ -22,9 +22,11 @@ export function isLockfileCurrent(lockfile: Lockfile, manifestSource: string): b
 
 export function assertLockfileCurrent(
   lockfile: Lockfile,
-  manifestSource: string,
+  manifestHash: string,
 ): Lockfile {
-  const expected = hashManifestSource(manifestSource);
+  const expected = manifestHash.startsWith("sha256:")
+    ? manifestHash
+    : hashManifestSource(manifestHash);
   if (lockfile.manifestHash !== expected) {
     throw new NopmError(
       "NP0009",
