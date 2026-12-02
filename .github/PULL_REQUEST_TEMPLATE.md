@@ -1,3 +1,7 @@
+## Target branch
+
+This pull request targets main, not master. Merging into master requires the repository owner's permission; contact **@alicia_vi_nirvana** on Discord.
+
 ## Summary
 
 Describe the change and the user-visible effect.
