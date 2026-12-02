@@ -125,6 +125,7 @@ Branch model:
 
 - master is release-only and protected. Only the repository owner can push or merge into it.
 - main is the public branch for collaboration. Contributors open pull requests against main.
+- source is the owner-only sanitized mirror automation branch. Contributors do not push or open pull requests against it.
 - Contributors create their own feature branches, such as your-name/short-change.
 - Merging main into master requires the owner's permission.
 - To request master permission or a release merge, contact the owner on Discord: **@alicia_vi_nirvana**.

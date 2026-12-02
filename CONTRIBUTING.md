@@ -4,11 +4,12 @@ The project owner reviews contributions. Please submit changes through a pull re
 
 ## Branch model
 
-Neo Astra uses three branch classes:
+Neo Astra uses four branch classes:
 
 1. master — release-only and protected. Only the repository owner can push or merge into master.
 2. main — public integration branch. Contributors open pull requests against main.
-3. Personal feature branches — contributors create their own branch, such as your-name/short-change.
+3. source — owner-only sanitized mirror automation. Contributors do not push to it directly.
+4. Personal feature branches — contributors create their own branch, such as your-name/short-change.
 
 There are no per-release permanent branches in the public repository. Releases are marked by immutable tags.
 
