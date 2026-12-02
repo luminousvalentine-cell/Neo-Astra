@@ -1,51 +1,61 @@
 # Contributing to Neo Astra
 
-Thanks for thinking about contributing! Neo Astra is owner-reviewed, so every change goes through a pull request and direct pushes to `master` are blocked. Published tags and release assets can't be changed once they're out.
+The project owner reviews contributions. Please submit changes through a pull request. Published tags and release files cannot be changed.
+
+## Branch model
+
+Neo Astra uses four branch classes:
+
+1. master — release-only and protected. Only the repository owner can push or merge into master.
+2. main — public integration branch. Contributors open pull requests against main.
+3. source — owner-only sanitized mirror automation. Contributors do not push to it directly.
+4. Personal feature branches — contributors create their own branch, such as your-name/short-change.
+
+There are no per-release permanent branches in the public repository. Releases are marked by immutable tags.
+
+If a change needs to move from main into master, it requires the owner's permission. To request permission, a release merge, or an exception, contact the owner on Discord: **@alicia_vi_nirvana**.
 
 ## Before you start
 
-- Take a look at the status table in [`README.md`](README.md). While `app` is partial and `web` and `system` are previews, please don't describe `app` as complete or the other two as stable.
-- Keep your changes focused. A pull request that changes one behavior is much easier to review, and to revert if it comes to that.
-- Please don't add generated output, build products, secrets or private test files.
+- Check the status table in [`README.md`](README.md) before describing a feature. `app` mode is partial; `web` and `system` are previews.
+- Keep pull requests focused so they’re easier to review and maintain.
+- Don’t include generated files, build output, secrets, or private test files.
 
 ## License and sign-off
 
-Neo Astra is licensed under Apache-2.0. When you submit a pull request, you're agreeing that your contribution is licensed under Apache-2.0 and that you have the right to submit it.
+Neo Astra is licensed under Apache-2.0. By submitting a pull request, you agree to license your contribution under Apache-2.0 and confirm that you have the right to submit it.
 
-Sign off on every commit:
+Sign off on each commit:
 
 ```sh
 git commit -s -m "describe the change"
 ```
 
-The sign-off certifies the Developer Certificate of Origin. You don't need to sign a separate CLA.
+The sign-off certifies the Developer Certificate of Origin. A separate CLA is not required.
 
-## How the public mirror works
+## About the public mirror
 
-This repository mirrors the production source. A few things follow from that. The mirror:
+This repository mirrors the production source. It removes comments from source files, including `.ns` examples, and does not include the private test suite, conformance corpus, or internal planning documents. After a tag is published, the mirror is append-only.
 
-- strips comments from source files, including `.ns` examples;
-- leaves out the private test suite, the conformance corpus, and internal planning docs;
-- is append-only after a published tag.
-
-Because of this, explain behavior in the documentation or in tests, not in source comments. A comment isn't part of the public contract.
+Explain behavior in documentation or tests rather than source comments. Comments are removed from the mirror and aren’t part of its public contract.
 
 ## Pull request checklist
 
-- [ ] The change is scoped to one problem.
-- [ ] Tests cover the success path and every failure mode the change could hit.
+- [ ] The change targets main, not master.
+- [ ] The change addresses one problem.
+- [ ] Tests cover the expected behavior and relevant failure cases.
 - [ ] `cargo fmt --all --check` passes.
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes.
 - [ ] The relevant test suite passes.
-- [ ] Any public claims match the real support matrix.
-- [ ] No published tag or release archive was rewritten.
+- [ ] Public claims match the project’s actual support status.
+- [ ] No published tag or release archive has been changed.
 
-Before landing a change, maintainers run the private gate. We may accept a pull request without tests if it's documentation-only, but not if it touches compiler behavior.
+Maintainers run additional private checks before merging. Documentation-only pull requests may not need tests; changes to compiler behavior do.
 
 ## For commercial users
 
-Apache-2.0 lets companies use, modify, and distribute Neo Astra with no obligation to give anything back. We'd still love it if you did. Fixes, tests, documentation and maintenance time all help. If your company needs a support or maintenance agreement, open a discussion with the repository owner. The license doesn't include one, so please don't assume it does.
+Apache-2.0 allows companies to use, modify, and distribute Neo Astra without contributing changes back. Contributions such as fixes, tests, documentation, and maintenance are welcome. For a support or maintenance agreement, contact the repository owner; the license does not include one.
 
 ## Code of conduct
 
-Be direct about the code and kind to the people. We don't accept harassment, personal attacks, or the disclosure of private reports.
+Be direct about the code and respectful toward other contributors. Harassment, personal attacks, and sharing private reports are not acceptable.
