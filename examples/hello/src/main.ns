@@ -1,6 +1,6 @@
 module app.main
 
 pub fn main() -> i32 {
-    println("Hello World")
+    println("Hello, world!")
     return 0
 }

@@ -1,4 +1,8 @@
 {
-  "build": { "defaultTarget": "native", "defaultMode": "core" },
-  "nova": { "entry": "src/main.ns" }
+  "build": {
+    "defaultTarget": "native"
+  },
+  "nova": {
+    "entry": "src/main.ns"
+  }
 }

@@ -1,20 +1,23 @@
 # Examples
 
-Each directory is a standalone Neo Astra project. Run commands from the example
-directory so the project-local manifests and caches stay together.
+Each directory is a self-contained Neo Astra project. Run commands from the project directory so Astra uses its manifests and local state.
 
 ## hello
+
+A minimal program that prints a line and exits.
 
 ```sh
 cd hello
 astra check .
-astra build . --target native
+astra build .
 ```
 
-`check` validates the project manifests and runs the frontend. `build` needs a
-C compiler on `PATH`, or a pinned toolchain declared in `build.json`.
+The executable is written to `dist/native/main`, or `dist/native/main.exe` on Windows.
 
-Set `build.defaultTarget` to `js` or `ts` to try the source backends instead.
+To try a source target instead:
 
-All public `.ns` examples are comment-free because the public source mirror
-strips comments. Put explanation in the example README instead.
+```sh
+astra build . --target js
+```
+
+The JavaScript modules are written under `dist/js`.
