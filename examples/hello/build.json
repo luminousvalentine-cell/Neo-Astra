@@ -1,0 +1,8 @@
+{
+  "build": {
+    "defaultTarget": "native"
+  },
+  "nova": {
+    "entry": "src/main.ns"
+  }
+}
