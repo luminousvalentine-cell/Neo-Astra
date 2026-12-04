@@ -1,29 +1,82 @@
 # Contributing to Neo Astra
 
-The project owner reviews contributions. Please submit changes through a pull request. Published tags and release files cannot be changed.
-
-## Branch model
-
-Neo Astra uses four branch classes:
-
-1. master — release-only and protected. Only the repository owner can push or merge into master.
-2. main — public integration branch. Contributors open pull requests against main.
-3. source — owner-only sanitized mirror automation. Contributors do not push to it directly.
-4. Personal feature branches — contributors create their own branch, such as your-name/short-change.
-
-There are no per-release permanent branches in the public repository. Releases are marked by immutable tags.
-
-If a change needs to move from main into master, it requires the owner's permission. To request permission, a release merge, or an exception, contact the owner on Discord: **@alicia_vi_nirvana**.
+Thank you for helping improve Neo Astra. Bug reports, documentation fixes, tests and compiler changes are all welcome.
 
 ## Before you start
 
-- Check the status table in [`README.md`](README.md) before describing a feature. `app` mode is partial; `web` and `system` are previews.
-- Keep pull requests focused so they’re easier to review and maintain.
-- Don’t include generated files, build output, secrets, or private test files.
+- Check [release status](docs/status.md) before describing a feature. `app` mode is partial, and `web` and `system` are previews.
+- Search existing issues before opening a new one.
+- Keep pull requests focused. A change that touches the compiler, CLI, and documentation should explain why they belong together.
+- Do not include secrets, generated build output, release archives, or private test fixtures.
 
-## License and sign-off
+## Branch model
 
-Neo Astra is licensed under Apache-2.0. By submitting a pull request, you agree to license your contribution under Apache-2.0 and confirm that you have the right to submit it.
+| Branch | Purpose | Who writes to it |
+| --- | --- | --- |
+| `main` | Public integration branch | Contributors through pull requests |
+| `master` | Release branch | Repository owner only |
+| `source` | Sanitized source export used by the mirror automation | Repository owner automation |
+| `your-name/short-change` | Your working branch | You |
+
+Open pull requests against `main`, not `master` or `source`. Merging `main` into `master` requires the owner's permission. To request a release merge or an exception, contact the owner on Discord: **@alicia_vi_nirvana**.
+
+## Development setup
+
+The public repository contains the Rust compiler crates and the TypeScript tooling. Some private tests and planning documents are not part of the mirror.
+
+You need:
+- Rust stable
+- Node.js 22 or newer
+- A C compiler for native and C builds
+
+```sh
+git clone https://github.com/luminousvalentine-cell/Neo-Astra.git
+cd Neo-Astra
+npm ci
+npm run build
+cargo build --workspace
+```
+
+Useful checks:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+If you change a language example, check it from its project directory:
+
+```sh
+astra check examples/hello
+```
+
+## Pull requests
+
+A good pull request:
+
+- Targets `main`.
+- Explains the user-visible effect.
+- Includes a minimal reproduction or example for behavior changes.
+- Includes the expected output and the actual output for bug fixes.
+- Updates the relevant Markdown documentation when behavior or support status changes.
+- Does not rewrite a published tag or release asset.
+
+Maintainers run the full private test suite before merging. You do not need to reproduce every internal test, but your report should make the failure repeatable.
+
+## Code style
+
+- Rust code follows `rustfmt` and passes Clippy with warnings denied.
+- TypeScript code follows the existing package style and must typecheck.
+- Public diagnostics keep their existing `NS` codes. Adding or changing a diagnostic code also updates the error documentation.
+- Public documentation uses sentence-case headings, short paragraphs, and relative links.
+
+## Documentation
+
+Put explanations in Markdown or tests, not in source comments. The public mirror strips comments from source files, and compiler output is comment-free.
+
+When a guide and the compiler disagree, the compiler and its diagnostics are authoritative. Fix the guide rather than documenting behavior that does not exist.
+
+## Commit sign-off
 
 Sign off on each commit:
 
@@ -31,31 +84,12 @@ Sign off on each commit:
 git commit -s -m "describe the change"
 ```
 
-The sign-off certifies the Developer Certificate of Origin. A separate CLA is not required.
+The sign-off certifies the Developer Certificate of Origin. A separate CLA is not required. By submitting a pull request, you agree to license your contribution under Apache-2.0 and confirm that you have the right to submit it.
 
-## About the public mirror
+## Security
 
-This repository mirrors the production source. It removes comments from source files, including `.ns` examples, and does not include the private test suite, conformance corpus, or internal planning documents. After a tag is published, the mirror is append-only.
-
-Explain behavior in documentation or tests rather than source comments. Comments are removed from the mirror and aren’t part of its public contract.
-
-## Pull request checklist
-
-- [ ] The change targets main, not master.
-- [ ] The change addresses one problem.
-- [ ] Tests cover the expected behavior and relevant failure cases.
-- [ ] `cargo fmt --all --check` passes.
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings` passes.
-- [ ] The relevant test suite passes.
-- [ ] Public claims match the project’s actual support status.
-- [ ] No published tag or release archive has been changed.
-
-Maintainers run additional private checks before merging. Documentation-only pull requests may not need tests; changes to compiler behavior do.
-
-## For commercial users
-
-Apache-2.0 allows companies to use, modify, and distribute Neo Astra without contributing changes back. Contributions such as fixes, tests, documentation, and maintenance are welcome. For a support or maintenance agreement, contact the repository owner; the license does not include one.
+Do not open a public issue for an unresolved vulnerability. Follow [SECURITY.md](SECURITY.md) and use the repository's private advisory flow.
 
 ## Code of conduct
 
-Be direct about the code and respectful toward other contributors. Harassment, personal attacks, and sharing private reports are not acceptable.
+Be direct about the code and respectful toward other contributors. Harassment, personal attacks and sharing private reports are not acceptable.

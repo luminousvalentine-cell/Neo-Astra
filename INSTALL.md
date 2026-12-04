@@ -1,20 +1,18 @@
-# Install and upgrade
+# Installing Neo Astra
 
-Neo Astra `1.2.0` ships as a host-native package. Once it's installed, you don't need Node.js, npm, Cargo, or a source checkout to run it. There's no background service and nothing is stored globally beyond the installed commands.
+Neo Astra 1.3.0 is distributed as native binaries. You can install it with npm or from a release archive. After installation, `astra`, `nopm`, and `nova` run without Node.js, npm, or Cargo.
 
-## Supported hosts
+## Supported platforms
 
-| Host | Release archive | npm platform package |
-| --- | --- | --- |
-| Windows x64 | yes | `neo-astra-windows-x64` |
-| Linux x64 | yes | `neo-astra-linux-x64` |
-| macOS arm64 | yes | `neo-astra-darwin-arm64` |
+- Windows x64
+- Linux x64
+- macOS arm64
 
-Other hosts can build from source, but they aren't covered by the 1.2.0 release contract.
+Other platforms can build from source, but are not official release targets for 1.3.0.
 
-## Install from npm
+## Install with npm
 
-You'll need Node.js 22 or newer, but only for the install step:
+You need Node.js 22 or newer for installation:
 
 ```sh
 npm install --global neo-astra
@@ -23,11 +21,13 @@ nopm --version
 nova version
 ```
 
-Don't use `--ignore-scripts`, because the install script is what puts the host-native binaries in place. Think of the npm package as an installer rather than a runtime: after it finishes, `astra`, `nopm`, and `nova` run without Node.js or npm.
+Do not use `--ignore-scripts`; the install script places the native binaries. Once installed, the commands run without Node.js or npm.
 
 ## Install from a release archive
 
-Download the archive for your host from the GitHub releases page, along with its matching `.sha256` sidecar file.
+Download the archive for your platform from the GitHub releases page, along with its matching `.sha256` file.
+
+On Linux or macOS:
 
 ```sh
 sha256sum -c neo-astra-*.sha256
@@ -35,66 +35,122 @@ tar -xf neo-astra-*.tar.gz
 ./neo-astra-*/bin/astra --version
 ```
 
-On Windows, check the hash with `Get-FileHash -Algorithm SHA256` and extract the `.zip` with `Expand-Archive`.
+On Windows, use PowerShell:
 
-Here's what's inside the archive:
+```powershell
+Get-FileHash .\neo-astra-1.3.0-win32-x64.zip -Algorithm SHA256
+Expand-Archive .\neo-astra-1.3.0-win32-x64.zip
+.\neo-astra-1.3.0-win32-x64\bin\astra.exe --version
+```
 
-- `bin/astra` (`.exe` on Windows) is the CLI, including `astra nopm`.
-- `bin/nopm` (`.exe` on Windows) is a launcher for `astra nopm`.
-- `bin/astra-compiler` is the native compiler.
-- `bin/nova` is the Nova development runtime.
-- `typescript/tsc` is the pinned native TypeScript compiler that `@script:ts` uses.
+The archive contains:
 
-The binaries are compiled and stripped, so the package has no TypeScript sources, source maps, comments, or debug symbols.
+- `bin/astra` (`.exe` on Windows): the command-line tool.
+- `bin/nopm` (`.exe` on Windows): the package manager.
+- `bin/astra-compiler`: the native compiler.
+- `bin/nova`: the development runtime.
+- `typescript/tsc`: the pinned TypeScript compiler used by `@script:ts` projects.
 
-A `.sha256` sidecar catches corrupted downloads, but it can't prove an archive wasn't swapped out. The 1.2.0 archives include provenance attestations. When one is present, you can verify it with the GitHub CLI:
+The binaries are compiled and stripped. The archive does not include source files, source maps, or debug symbols.
+
+The `.sha256` file detects a corrupted download. It does not by itself prove who published the archive. If an attestation is available, verify it with the GitHub CLI:
 
 ```sh
 gh attestation verify neo-astra-*.tar.gz --repo luminousvalentine-cell/Neo-Astra
 ```
 
-## Requirements
-
-- **Node.js 22+ with npm** is needed for the npm install step and for building from source. An installed package doesn't need it at runtime.
-- **Rust stable** is needed for source builds. If it's missing, the bootstrap installs it for you through `rustup`.
-- **A C compiler** is needed for `native` and `c` builds. That means `clang`, `gcc`, or `cc`. On Windows you'll also need a hosted linker (MSVC build tools or a complete MinGW toolchain) to produce executables.
-- **Git** is needed for Git package sources. NoPM also calls on npm, Cargo, and system package managers, but only when a project asks for a source that depends on them.
-
-## First run
+## Verify the installation
 
 ```sh
-astra --help
-astra check path/to/project
-astra fmt path/to/project --check
-astra build path/to/project --target native
 astra doctor
 ```
 
-`astra check` validates the project manifests and runs the frontend. `astra build` picks its target from `build.json` or `build.toml`, or from `--target`, which accepts `native`, `c`, `js`, or `ts`. `astra doctor` shows how the C toolchain gets resolved.
+`astra doctor` reports how Astra resolves a C compiler. You only need one for `native` and `c` builds.
 
-A minimal project needs exactly one core manifest (`core.json` or `core.toml`) and, optionally, a build manifest (`build.json` or `build.toml`). [`examples/hello`](examples/hello) shows what that looks like.
+## Create a project
 
-## C toolchain
+A project needs one package manifest (`core.json` or `core.toml`). A build manifest (`build.json` or `build.toml`) is optional.
 
-`astra doctor` looks for a C compiler in this order:
+```sh
+mkdir hello
+cd hello
+```
 
-1. `ASTRA_CC`, if you've set it.
-2. A pinned local cache under `<project>/.tools/toolchain/<id>/`.
-3. `clang`, `gcc`, or `cc` on your `PATH`, preferring one that passes the hosted probe.
-
-You set the policy in your build manifest:
+Add `core.json`:
 
 ```json
 {
-  "toolchain": { "c": "auto" }
+  "package": {
+    "name": "hello",
+    "version": "0.1.0",
+    "edition": "0.1"
+  }
 }
 ```
 
-`auto` picks a hosted compiler from `PATH`. A bare family pin like `clang` or `gcc` uses the cache when it has an entry and may fall back to `PATH`. A versioned pin such as `zig@0.13.0` or `clang@18` never trusts `PATH`.
+Add `build.json`:
 
-With a versioned pin, Astra downloads the official archive for your OS and architecture, checks its byte size and SHA-256, unpacks it with the system `tar`, and installs it under the project. Pass `--no-download` to skip the fetch. If anything goes wrong, the error names the archive and tells you how to install it manually.
+```json
+{
+  "build": {
+    "defaultTarget": "native"
+  },
+  "nova": {
+    "entry": "src/main.ns"
+  }
+}
+```
 
-## Upgrading
+Add `src/main.ns`:
+
+```ns
+module app.main
+
+pub fn main() -> i32 {
+    println("Hello, world!")
+    return 0
+}
+```
+
+Check and build the project:
+
+```sh
+astra check .
+astra build .
+```
+
+The executable is written to `dist/native/main`, or `dist/native/main.exe` on Windows. The [`examples/hello`](examples/hello) directory contains a ready-to-run copy of this project.
+
+## Requirements
+
+- **Node.js 22 or later with npm** for npm installation and source builds. Installed packages do not need Node.js at runtime.
+- **Rust stable** for source builds.
+- **A C compiler** for `native` and `c` builds: `clang`, `gcc`, or `cc`. On Windows, you also need a linker, such as MSVC build tools or a complete MinGW toolchain.
+- **Git** for Git package sources. NoPM can also use npm, Cargo, or system package managers when a project depends on them.
+
+## C toolchain
+
+`astra doctor` searches for a C compiler in this order:
+
+1. `ASTRA_CC`, if set.
+2. A pinned local cache under `<project>/.tools/toolchain/<id>/`.
+3. `clang`, `gcc`, or `cc` on `PATH`, preferring a compiler that passes the hosted probe.
+
+Set the toolchain policy in `build.json` or `build.toml`:
+
+```json
+{
+  "toolchain": {
+    "c": "auto"
+  }
+}
+```
+
+`auto` selects a hosted compiler from `PATH`. A family pin such as `clang` or `gcc` uses the cache if an entry is available and may fall back to `PATH`. A versioned pin, such as `zig@0.13.0` or `clang@18`, uses the specified version instead of a compiler found on `PATH`.
+
+For a versioned pin, Astra downloads the official archive for your operating system and architecture, checks its size and SHA-256 hash, extracts it with the system `tar` command, and installs it in the project. Use `--no-download` to skip the download. If installation fails, the error identifies the archive and explains how to install it manually.
+
+## Upgrade
 
 With npm:
 
@@ -103,11 +159,11 @@ npm update --global neo-astra
 astra --version
 ```
 
-With an archive, download the new one, verify its sidecar, and replace the old unpacked directory. Published tags are immutable, so never edit a released archive in place. Any source change after a published tag goes out as a new patch or minor version.
+For an archive install, download the new version, verify its checksum, and replace the old unpacked directory.
 
-All package versions move together. If `astra --version` doesn't match the package metadata, reinstall rather than adjusting one version by hand.
+All package versions are kept in sync. If `astra --version` does not match the package metadata, reinstall rather than changing one version by hand.
 
-## Uninstalling
+## Uninstall
 
 With npm:
 
@@ -115,17 +171,19 @@ With npm:
 npm uninstall --global neo-astra
 ```
 
-With an archive, just delete the unpacked directory. Each project keeps its own state in `.astra/` and `.tools/`. Only remove those when you no longer need the project's store or toolchain cache.
+For an archive install, delete the unpacked directory.
+
+Each project stores its package data and toolchain cache in `.astra/` and `.tools/`. Remove those directories only if you no longer need them.
 
 ## Troubleshooting
 
-| Symptom | What it means |
+| Diagnostic | Meaning |
 | --- | --- |
-| `NS9001` | The project has no core manifest, or it has both `core.json` and `core.toml`. You need exactly one. |
-| `NS9003` | The `astra-compiler` binary couldn't be found. Reinstall the package. |
-| `NS9101` | The `toolchain.c` policy is malformed. |
-| `NS9102` | A pinned toolchain cache entry is missing, mismatched, or incomplete. |
-| `NS9103` | `ASTRA_CC` points to something that isn't a usable C compiler. |
-| `NS4019` | A task handle would cross a task boundary as a copied value. |
+| `NS9001` | The project is missing a package manifest, or has both `core.json` and `core.toml`. Exactly one is required. |
+| `NS9003` | Astra could not find the `astra-compiler` binary. Reinstall the package. |
+| `NS9101` | The `toolchain.c` setting is malformed. |
+| `NS9102` | A pinned toolchain cache entry is missing, does not match, or is incomplete. |
+| `NS9103` | `ASTRA_CC` does not point to a usable C compiler. |
+| `NS4019` | A task handle would be copied across a task boundary. |
 
-Remember that `app` mode is partial, and `web` and `system` are previews in 1.1. If a mode or standard-library feature isn't there, the compiler should reject it explicitly. If you hit a silent fallback or a build that succeeds when it shouldn't, please report it as a bug.
+If Astra silently falls back or accepts a build it should reject, report it as a bug. Include the output of `astra --version`, the host platform, and the exact commands you ran.
