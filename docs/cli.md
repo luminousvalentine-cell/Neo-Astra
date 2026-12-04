@@ -4,7 +4,7 @@ The `astra` command checks, formats, builds, and inspects Neo Astra projects. `n
 
 ## astra
 
-Run `astra --help` or `astra help` for the complete option list.
+Run `astra --help` for the complete option list.
 
 ### `astra check`
 
