@@ -26,5 +26,5 @@ body:
     attributes:
       label: Status honesty
       options:
-        - label: I have not described app, web, or system as complete unless the support matrix says so.
+        - label: I have read the release status page and have not described app, web, or system as complete.
           required: true
