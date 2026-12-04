@@ -1,6 +1,6 @@
 # Language tour
 
-This is a practical introduction to Neo Astra 1.3.0. It is not a complete language specification. If a guide and the compiler disagree, the compiler and its diagnostics are authoritative.
+This is an introduction to Neo Astra 1.3.0. It is not a complete language specification. If this guide and the compiler disagree, the compiler and its diagnostics are authoritative.
 
 ## A first program
 
@@ -13,7 +13,7 @@ pub fn main() -> i32 {
 }
 ```
 
-A source file starts with a module declaration. Functions use `fn`, parameters and return types are written after `:`, and `pub` marks a declaration as part of the module surface.
+A source file may start with a module declaration. Functions use `fn`, parameters and return types are written after `:`, and `pub` marks a declaration as part of the module surface.
 
 `println` is a console built-in. The compiler treats console output as an `app` capability, so it infers `app` mode unless the project explicitly selects another mode.
 
@@ -35,7 +35,7 @@ pub fn main() -> i32 {
 }
 ```
 
-Bindings are immutable unless declared with `mut`. Numeric types are explicit; there are no implicit numeric conversions, no implicit truthiness, and no implicit stringification.
+Bindings are immutable unless declared with `mut`. Numeric types are explicit; there are no implicit numeric conversions, no implicit truthiness and no implicit stringification.
 
 ## Structs, enums, and matching
 
